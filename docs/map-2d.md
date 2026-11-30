@@ -36,7 +36,8 @@ map (click the orthophoto, then the download button), and the 3D view (the downl
 
 Below the choices, the dialog shows the size in pixels, about how large it is before compression, and the file's
 name (with the resolution in it, such as `TestRGB-orthophoto-4cm.tif`). When an export can't be made, it says why
-there instead (too large for JPEG, finer than the orthophoto's own resolution), and Download waits until it can.
+there instead (too large for JPEG, finer than the orthophoto's own resolution, or so large it would leave less than a
+tenth of the server's disk free), and Download waits until it can.
 
 An orthophoto without red, green and blue bands (multispectral, thermal) can only be exported as GeoTIFF (Raw). A
 task cropped in WebODM is exported cut to its crop.
@@ -248,7 +249,7 @@ about 60 ms when the server is idle and several hundred ms under load.
   task's tiles are anyone's.
 - **The tiles are shared** by everyone with Tile Cache on. The server keeps up to 1 GB of them, in WebODM's media
   folder (`plugins/tweakui/tile-cache`). Past that, the tiles used least recently go first, and so do the tiles of
-  deleted tasks.
+  deleted tasks. Updating TweakUI empties it, since that folder is inside the plugin's.
 - An administrator can withhold it from users on
   [Administration > TweakUI](administration#available-to-users).
 
