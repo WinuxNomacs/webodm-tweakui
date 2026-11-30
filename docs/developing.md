@@ -8,7 +8,7 @@ describes the dev environment, the tests and the release steps. To add a tweak o
 
 ## Dev servers
 
-`dev/webodm.sh up` runs WebODM 4.0.0 in dev mode on `localhost:8005` with `tweakui/` mounted as one of its
+`dev/webodm.sh up` runs WebODM 4.1.0 in dev mode on `localhost:8005` with `tweakui/` mounted as one of its
 plugins; `TW_WEBODM=3.3.2 dev/webodm.sh up` runs 3.3.2 on `localhost:8006`. The first start takes several
 minutes (WebODM's own npm install, webpack and migrations).
 

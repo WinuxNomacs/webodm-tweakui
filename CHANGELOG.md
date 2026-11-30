@@ -25,6 +25,12 @@
   Several layers make one zip, each at its own resolution. Surface Model (Advanced) and Terrain Model (Advanced)
   join the Download menu, and on the 2D map the Export button exports whichever layers the map shows.
 
+### Administration
+
+- On WebODM 4.1.0 and later, WebODM lists Administration > TweakUI itself (for superusers), and a cog beside TweakUI
+  in Administration > Plugins opens it. On earlier versions TweakUI adds the link as before, now in the same place:
+  last in Administration, after Application.
+
 ## 1.1.0 (2026-11-12)
 
 Runs on WebODM 3.3.2 and later (tested on 3.3.2 and 4.0.0). Settings renamed in this release keep what you had

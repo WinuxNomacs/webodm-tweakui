@@ -14,7 +14,7 @@ repository). It covers the files, a worked example, the shared helpers and the c
   hard-coded colours.
 - Add tests, a screenshot, its documentation page and a line in `CHANGELOG.md`.
 - Before sending it, run `npm test`, `npm run lint -- tweakui dev`, `.venv/bin/ruff check .` and the Django tests on
-  WebODM 3.3.2 and 4.0.0. The [Developing](https://winuxnomacs.github.io/webodm-tweakui/developing) page covers the
+  WebODM 3.3.2 and 4.1.0. The [Developing](https://winuxnomacs.github.io/webodm-tweakui/developing) page covers the
   dev servers.
 
 In the pull request, say what the change does, which WebODM pages it touches, and what you checked.
