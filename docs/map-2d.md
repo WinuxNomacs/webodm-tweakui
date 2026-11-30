@@ -16,7 +16,7 @@ map (click the orthophoto, then the download button), and the 3D view (the downl
 
 - **Size**, three ways:
   - **Resolution**: how much ground one pixel covers, in the coordinate system's units (cm/px or m/px for metres,
-    ft/px for feet). **Full**, **2x**, **4x**, **8x** and **16x** fill it in: 4x is a quarter of the width and
+    ft/px for feet). **Full**, **−2x**, **−4x**, **−8x** and **−16x** fill it in: −4x is a quarter of the width and
     height, a sixteenth of the pixels.
   - **Percent** of full size: 100% is full size.
   - **Longest Side** in pixels, for a drawing sheet or a screen.
@@ -75,8 +75,8 @@ feet too, and the dialog says which ("Elevations in US survey feet."). A painted
 for it (the 2nd to the 98th percentile of its values), or the map's own colours when the dialog is opened from the
 2D map.
 
-Each layer keeps its own resolution. **Full** to **16x** and **Percent** scale each layer from its own full size
-(a Surface Model at 5 cm/px, exported 4x, is at 20 cm/px, beside a 1 cm/px orthophoto at 4 cm/px); a resolution you
+Each layer keeps its own resolution. **Full** to **−16x** and **Percent** scale each layer from its own full size
+(a Surface Model at 5 cm/px, exported −4x, is at 20 cm/px, beside a 1 cm/px orthophoto at 4 cm/px); a resolution you
 type applies to every layer, but never finer than a layer's own. The dialog shows each layer's size, and the files' names carry their own resolution
 (`TestRGB-dsm-20cm.asc`). An area with no elevations in it (only the model's empty edge) says so.
 

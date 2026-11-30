@@ -378,7 +378,8 @@
         var presets = el(doc, "div", "btn-group tweakui-export-presets");
         var presetButtons = {};
         PRESETS.forEach(function (k) {
-            var b = button(doc, "btn-default btn-sm", k === 1 ? "Full" : k + "x");
+            // A minus sign before the smaller sizes, so they read as shrinking the image, not enlarging it
+            var b = button(doc, "btn-default btn-sm", k === 1 ? "Full" : "\u2212" + k + "x");
             b.setAttribute("data-preset", String(k));
             b.title = k === 1 ? "Full size" : k + " times smaller than full size";
             presetButtons[k] = b;
