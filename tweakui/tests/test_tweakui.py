@@ -3,12 +3,16 @@ Tests of the TweakUI plugin: it registers, its scripts and stylesheet are on Web
 settings (the data store, the API, settings.js and the settings page), the themes (theme.css), Source Frames,
 Storage and Performance.
 """
+import errno
 import json
 import math
 import os
 import re
 import shutil
+import signal
 import tempfile
+import time
+import zipfile
 from unittest import mock
 
 from django.contrib.auth.models import User
@@ -22,7 +26,7 @@ from app.plugins import disable_plugin, enable_plugin, get_plugin_by_name
 from app.models import Project, Task
 from app.plugins.data_store import UserDataStore
 from app.tests.classes import BootTestCase
-from coreplugins.tweakui import features, frames, tile_cache
+from coreplugins.tweakui import export, features, frames, tile_cache
 
 API = "/api/plugins/tweakui/settings"
 
@@ -39,7 +43,7 @@ def defaults(**changes):
                  "task_details_step": True, "expand_task_controls": False, "surprise_me": False, "surprise_me_interaction": True, "movable_controls": False, "other_tasks": False,
                  "source_frames_2d": False, "source_frames_3d": False, "zoom_override_2d": False, "zoom_sensitivity_2d": 100, "map_search": False, "tile_cache": False, "fewer_tile_requests": False,
                  "load_ahead_on": False, "load_ahead": 25, "keep_more_tiles_on": False, "keep_more_tiles": 50, "fade_in_speed_on": False, "fade_in_speed": 0,
-                 "zoom_override_3d": False, "zoom_sensitivity_3d": 100, "storage_view": False, "performance_view": False, "performance_refresh": 3, "performance_history": 5, "show_theme_menu": True, "theme": "webodm"},
+                 "ortho_export": False, "zoom_override_3d": False, "zoom_sensitivity_3d": 100, "storage_view": False, "performance_view": False, "performance_refresh": 3, "performance_history": 5, "show_theme_menu": True, "theme": "webodm"},
                 **changes)
 
 
@@ -2431,3 +2435,459 @@ class TestAccess(TweakUITestCase):
         self.withhold(storage_view=True)
         self.assertEqual(self.client.get("/plugins/tweakui/storage/").status_code, status.HTTP_200_OK)
         self.assertEqual(self.client.get(task_api).status_code, status.HTTP_200_OK)
+
+
+class TestOrthophotoExport(TweakUITestCase):
+    """2D Map > Advanced Orthophoto Export (export.py): the API's checks and figures on WebODM's orthophoto fixture
+    (212 x 212 px of RGBA at about 0.5 m, EPSG:32615), and the job (export.make) run directly, with its failures made
+    to happen through fake GDAL tools first on PATH"""
+
+    def setUp(self):
+        super().setUp()
+        from osgeo import gdal
+        self.tmp = tempfile.mkdtemp()
+        patcher = mock.patch.object(export, "tmp_folder", lambda: self.tmp)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.user = User.objects.get(username="testuser")
+        self.project = Project.objects.create(owner=self.user, name="Export test")
+        self.task = Task.objects.create(project=self.project, name="Field 7", available_assets=["orthophoto.tif"])
+        self.raster = self.task.assets_path("odm_orthophoto", "odm_orthophoto.tif")
+        os.makedirs(os.path.dirname(self.raster), exist_ok=True)
+        shutil.copy(os.path.join("app", "fixtures", "orthophoto.tif"), self.raster)
+        self.gt = gdal.Open(self.raster).GetGeoTransform()
+        self.url = "/api/plugins/tweakui/export/%s/%s" % (self.project.id, self.task.id)
+        self.assertEqual(self.patch({"ortho_export": True}).status_code, status.HTTP_200_OK)
+
+    def tearDown(self):
+        path = self.task.task_path()
+        if os.path.isdir(path) and str(self.task.id) in path:
+            shutil.rmtree(path)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        super().tearDown()
+
+    # The orthophoto's point at a fraction of its width and height (0, 0 its top left), in longitude and latitude
+    def lonlat(self, fx, fy):
+        from osgeo import osr
+        utm, wgs = osr.SpatialReference(), osr.SpatialReference()
+        utm.ImportFromEPSG(32615)
+        wgs.ImportFromEPSG(4326)
+        for srs in (utm, wgs):
+            srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        x = self.gt[0] + fx * 212 * self.gt[1]
+        y = self.gt[3] + fy * 212 * self.gt[5]
+        lon, lat, _z = osr.CoordinateTransformation(utm, wgs).TransformPoint(x, y)
+        return [lon, lat]
+
+    def polygon(self, *fractions):
+        ring = [self.lonlat(fx, fy) for fx, fy in fractions]
+        return {"type": "Polygon", "coordinates": [ring + [ring[0]]]}
+
+    def rectangle(self, x0, y0, x1, y1):
+        return self.polygon((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+
+    def post(self, data, client=None):
+        return (client or self.client).post(self.url, json.dumps(data), content_type="application/json")
+
+    def dry(self, data):
+        res = self.post(dict(data, dry_run=True))
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content[:300])
+        return res.json()
+
+    def plan(self, data):
+        return export.plan(Task.objects.get(pk=self.task.pk), data)
+
+    def make(self, data, **kwargs):
+        p = self.plan(data)
+        p["job"].update(kwargs.pop("job", {}))
+        return p, export.make(p["job"], **kwargs)
+
+    def unzip(self, result):
+        """A zip result's files, extracted to a folder of their own: {name: path}"""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        with zipfile.ZipFile(result["file"]) as z:
+            z.extractall(folder)
+            return {name: os.path.join(folder, name) for name in z.namelist()}
+
+    def set_crop(self, geojson):
+        # A GeoJSON geometry in WebODM 4.0.0, a GEOS polygon in 3.3.2; update() skips save()'s clip to the extents
+        if type(Task._meta.get_field("crop")).__name__ == "JSONField":
+            crop = geojson
+        else:
+            from django.contrib.gis.geos import GEOSGeometry
+            crop = GEOSGeometry(json.dumps(geojson), srid=4326)
+        Task.objects.filter(pk=self.task.pk).update(crop=crop)
+
+    def fake_tools(self, **bodies):
+        """gdalwarp, gdal_translate and ogr2ogr first on PATH, each running its body (sh) or, for one not given,
+        failing; each that runs adds its name to a log: (folder, log)"""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        log = os.path.join(folder, "ran.log")
+        for name in ("gdalwarp", "gdal_translate", "ogr2ogr"):
+            body = bodies.get(name, 'echo "not meant to run" >&2; exit 99')
+            path = os.path.join(folder, name)
+            with open(path, "w") as f:
+                f.write("#!/bin/sh\necho %s >> %s\n%s\n" % (name, log, body.replace("PIDFILE", folder + "/pid")))
+            os.chmod(path, 0o755)
+        patcher = mock.patch.dict(os.environ, {"PATH": folder + os.pathsep + os.environ.get("PATH", "")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return folder, log
+
+    def ran(self, log):
+        if not os.path.isfile(log):
+            return []
+        with open(log) as f:
+            return f.read().split()
+
+    def assertGone(self, pid_file):
+        with open(pid_file) as f:
+            pid = int(f.read().strip())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    # The API
+
+    def test_the_api_answers_only_a_user_with_the_setting_on_who_may_see_the_task(self):
+        self.assertEqual(self.client.get(self.url).status_code, status.HTTP_200_OK)
+        self.patch({"ortho_export": False})
+        res = self.client.get(self.url)
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("Advanced Orthophoto Export is off", res.json()["detail"])
+        self.assertEqual(self.post({"dry_run": True}).status_code, status.HTTP_403_FORBIDDEN)
+        self.patch({"ortho_export": True})
+        other = self.login("testuser2")
+        self.patch({"ortho_export": True}, other)
+        self.assertEqual(other.get(self.url).status_code, status.HTTP_404_NOT_FOUND)
+        wrong = "/api/plugins/tweakui/export/%s/%s" % (self.project.id + 1000, self.task.id)
+        self.assertEqual(self.client.get(wrong).status_code, status.HTTP_404_NOT_FOUND)
+        # A public task's viewer without an account has the defaults: the feature off
+        Task.objects.filter(pk=self.task.pk).update(public=True)
+        self.assertEqual(Client().get(self.url).status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_get_describes_the_orthophoto(self):
+        res = self.client.get(self.url).json()
+        self.assertEqual((res["width"], res["height"]), (212, 212))
+        self.assertAlmostEqual(res["resolution"], abs(self.gt[1]))
+        self.assertAlmostEqual(res["resolution_y"], abs(self.gt[5]))
+        self.assertEqual((res["crs"]["epsg"], res["crs"]["units"]), (32615, "m"))
+        self.assertEqual([b["color"] for b in res["bands"]], ["red", "green", "blue", "alpha"])
+        self.assertTrue(res["rgb"])
+        self.assertFalse(res["crop"])
+        self.assertEqual(res["formats"], ["gtiff-raw", "gtiff-cad", "jpg", "png", "kmz"])
+
+    def test_without_an_orthophoto_the_api_answers_404(self):
+        os.remove(self.raster)
+        res = self.client.get(self.url)
+        self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(res.json()["detail"], "This task has no orthophoto")
+        self.assertEqual(self.post({"dry_run": True}).status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_a_dry_run_gives_the_size_resolution_and_file_name_for_a_scale_or_a_resolution(self):
+        full = self.dry({})
+        self.assertEqual((full["width"], full["height"], full["full_size"], full["unchanged"]), (212, 212, True, True))
+        self.assertAlmostEqual(full["resolution_y"], abs(self.gt[5]))
+        self.assertEqual(full["filename"], "Field-7-orthophoto.tif")
+        self.assertEqual(full["estimated_bytes"], 212 * 212 * 4)
+        quarter = self.dry({"scale": 4})
+        self.assertAlmostEqual(quarter["resolution"], abs(self.gt[1]) * 4)
+        self.assertEqual(quarter["resolution_y"], quarter["resolution"])
+        self.assertEqual((quarter["width"], quarter["height"], quarter["unchanged"]), (53, 53, False))
+        self.assertEqual(quarter["filename"], "Field-7-orthophoto-2m.tif")
+        metre = self.dry({"resolution": 1, "scale": 4, "format": "png"})
+        self.assertEqual((metre["resolution"], metre["width"]), (1, 107))
+        self.assertEqual(metre["filename"], "Field-7-orthophoto-1m.zip")
+        self.assertEqual(self.dry({"scale": 8, "format": "jpg"})["filename"], "Field-7-orthophoto-4m.zip")
+        self.assertEqual(self.dry({"resolution": 0.8})["filename"], "Field-7-orthophoto-80cm.tif")
+
+    def test_an_area_is_snapped_to_the_orthophotos_pixels_and_named_area(self):
+        p = self.plan({"area": self.rectangle(0.2, 0.2, 0.6, 0.5), "scale": 2})
+        xres, yres = p["job"]["tr"]
+        xmin, _ymin, xmax, ymax = p["job"]["te"]
+        for offset, res in (((xmin - self.gt[0]) / xres, xres), ((self.gt[3] - ymax) / yres, yres)):
+            self.assertAlmostEqual(offset, round(offset), places=6)
+        # The area's corners, within a pixel of the extent
+        self.assertLess(abs(xmin - (self.gt[0] + 0.2 * 212 * self.gt[1])), xres)
+        self.assertLess(abs(ymax - (self.gt[3] + 0.2 * 212 * self.gt[5])), yres)
+        self.assertEqual(p["width"], round((xmax - xmin) / xres))
+        self.assertTrue(40 <= p["width"] <= 44, p["width"])
+        self.assertEqual(p["filename"], "Field-7-orthophoto-area-1m.zip")
+        self.assertFalse(p["unchanged"])
+
+    def test_another_crs_gives_its_units_and_the_resolution_carried_into_it(self):
+        mercator = self.dry({"epsg": 3857, "format": "png"})
+        self.assertEqual((mercator["crs"]["epsg"], mercator["units"]), (3857, "m"))
+        # NAD83 / Wisconsin North (ftUS): about 0.5 m in US survey feet
+        feet = self.dry({"epsg": "2287", "scale": 2})
+        self.assertEqual((feet["crs"]["epsg"], feet["units"]), (2287, "ftUS"))
+        self.assertTrue(3.0 < feet["resolution"] < 3.6, feet["resolution"])
+        self.assertRegex(feet["filename"], r"^Field-7-orthophoto-3\.\d+ft\.tif$")
+        self.assertFalse(self.dry({"epsg": 32615})["unchanged"] is False)
+
+    def test_each_request_it_cant_do_is_a_400_with_a_sentence(self):
+        far = {"type": "Polygon", "coordinates": [[[10, 10], [10.01, 10], [10.01, 10.01], [10, 10]]]}
+        a, b, c, d = self.lonlat(0.2, 0.2), self.lonlat(0.6, 0.2), self.lonlat(0.6, 0.6), self.lonlat(0.2, 0.6)
+        bowtie = {"type": "Polygon", "coordinates": [[a, c, b, d, a]]}
+        many = {"type": "Polygon", "coordinates": [[a] * 1001]}
+        for data, sentence in (
+                ({"format": "tiff"}, "Unknown format: tiff"),
+                ({"background": "pink"}, "Background must be white or transparent"),
+                ({"epsg": "abc"}, "EPSG must be a whole number"),
+                ({"epsg": 999999}, "Unknown EPSG code: 999999"),
+                ({"scale": 0.5}, "Scale must be at least 1"),
+                ({"scale": "x"}, "Scale must be a number"),
+                ({"scale": 5000}, "Scale must be at most 1000"),
+                ({"resolution": -1}, "Resolution must be more than 0"),
+                ({"resolution": 0.1}, "That is finer than the orthophoto's own"),
+                ({"area": {"type": "Point", "coordinates": [0, 0]}}, "The area must be a GeoJSON Polygon"),
+                ({"area": far}, "The area is outside the orthophoto"),
+                ({"area": bowtie}, "The area crosses itself"),
+                ({"area": many}, "The area has more than 1000 points"),
+                ({"area": {"type": "Polygon", "coordinates": [[[200, 0], [0, 1], [1, 1], [200, 0]]]}},
+                 "The area has a point outside longitude"),
+                ({"area": "{not json"}, "The area is not GeoJSON")):
+            res = self.post(dict(data, dry_run=True))
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, data)
+            self.assertIn(sentence, res.json()["detail"], data)
+
+    def test_the_rgb_formats_refuse_an_orthophoto_without_8_bit_red_green_and_blue(self):
+        from osgeo import gdal
+        src = gdal.Open(self.raster)
+        os.remove(self.raster)
+        ds = gdal.GetDriverByName("GTiff").Create(self.raster, 50, 40, 5, gdal.GDT_UInt16)
+        ds.SetGeoTransform(src.GetGeoTransform())
+        ds.SetProjection(src.GetProjection())
+        ds = src = None
+        self.assertFalse(self.client.get(self.url).json()["rgb"])
+        for fmt in ("gtiff-cad", "jpg", "png", "kmz"):
+            res = self.post({"format": fmt, "dry_run": True})
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, fmt)
+            self.assertIn("export it as GeoTIFF (Raw)", res.json()["detail"])
+        raw = self.dry({"format": "gtiff-raw", "scale": 2})
+        self.assertEqual(raw["estimated_bytes"], 25 * 20 * 5 * 2)
+
+    def test_jpeg_s_and_geotiff_cad_s_size_limits_and_the_servers_disk_space(self):
+        with mock.patch.object(export, "JPEG_LIMIT", 100):
+            res = self.post({"format": "jpg", "dry_run": True})
+            self.assertIn("212 x 212 px is too large for JPEG", res.json()["detail"])
+            self.assertEqual(self.dry({"format": "jpg", "scale": 4})["width"], 53)
+        with mock.patch.object(export, "CAD_LIMIT", 1000):
+            res = self.post({"format": "gtiff-cad", "dry_run": True})
+            self.assertIn("too large for a GeoTIFF (CAD)", res.json()["detail"])
+        usage = shutil.disk_usage(self.tmp)._replace(free=1000)
+        with mock.patch.object(export.shutil, "disk_usage", return_value=usage):
+            res = self.post({"scale": 2, "dry_run": True})
+            self.assertIn("The server hasn't the disk space for this export", res.json()["detail"])
+
+    def test_an_export_starts_a_worker_job_and_an_unchanged_one_answers_webodms_download(self):
+        with mock.patch("app.plugins.worker.run_function_async") as run:
+            run.return_value.task_id = "job-1"
+            res = self.post({"scale": 2, "format": "png"})
+            self.assertEqual(res.status_code, status.HTTP_200_OK, res.content[:300])
+            self.assertEqual(res.json(), {"celery_task_id": "job-1", "filename": "Field-7-orthophoto-1m.zip"})
+            args, kwargs = run.call_args
+            self.assertIs(args[0], export.make)
+            self.assertEqual(args[1]["format"], "png")
+            self.assertTrue(args[1]["folder"].startswith(self.tmp))
+            self.assertEqual(kwargs, {"with_progress": True, "with_cancel": True})
+            res = self.post({})
+            self.assertEqual(res.json(), {"url": "/api/projects/%s/tasks/%s/download/orthophoto.tif"
+                                                 % (self.project.id, self.task.id),
+                                          "filename": "Field-7-orthophoto.tif"})
+            self.assertEqual(run.call_count, 1)
+
+    def test_an_unexpected_error_is_a_500_with_a_sentence(self):
+        with mock.patch.object(export, "plan", side_effect=RuntimeError("boom")):
+            res = self.post({"scale": 2})
+        self.assertEqual(res.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertEqual(res.json()["detail"], "The export could not be started: boom")
+
+    # The job
+
+    def test_geotiff_raw_of_an_area_keeps_every_band_at_full_size_on_the_orthophotos_grid(self):
+        from osgeo import gdal, ogr
+        p, result = self.make({"area": self.rectangle(0.2, 0.2, 0.6, 0.5)})
+        self.assertNotIn("error", result)
+        files = self.unzip(result)
+        name = "Field-7-orthophoto-area"
+        self.assertEqual(sorted(files), ["Field-7-orthophoto-area.tif", "boundary.dxf", "boundary.geojson"])
+        self.assertEqual(os.listdir(p["job"]["folder"]), [name + ".zip"])
+        ds = gdal.Open(files[name + ".tif"])
+        self.assertEqual((ds.RasterXSize, ds.RasterYSize, ds.RasterCount), (p["width"], p["height"], 4))
+        gt = ds.GetGeoTransform()
+        self.assertAlmostEqual(gt[1], self.gt[1])
+        self.assertAlmostEqual(gt[5], self.gt[5])
+        self.assertAlmostEqual((gt[0] - self.gt[0]) / gt[1], round((gt[0] - self.gt[0]) / gt[1]), places=6)
+        self.assertIn('"EPSG","32615"', ds.GetProjection().replace(" ", ""))
+        self.assertEqual(ds.GetMetadataItem("COMPRESSION", "IMAGE_STRUCTURE"), "DEFLATE")
+        dxf = ogr.Open(files["boundary.dxf"])
+        self.assertEqual(dxf.GetLayer(0).GetFeatureCount(), 1)
+        with open(files["boundary.geojson"]) as f:
+            self.assertEqual(json.load(f)["features"][0]["geometry"]["type"], "Polygon")
+
+    def test_geotiff_cad_is_a_classic_striped_deflate_rgb_tiff_laid_on_white(self):
+        from osgeo import gdal
+        triangle = self.polygon((0.1, 0.1), (0.9, 0.1), (0.9, 0.9))
+        _p, result = self.make({"area": triangle, "scale": 2, "format": "gtiff-cad"})
+        files = self.unzip(result)
+        path = files["Field-7-orthophoto-area-1m.tif"]
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(4), b"II*\x00")  # a classic TIFF, not a BigTIFF (II+)
+        ds = gdal.Open(path)
+        self.assertEqual(ds.RasterCount, 3)
+        self.assertEqual(ds.GetRasterBand(1).GetBlockSize(), [ds.RasterXSize, 16])
+        self.assertEqual(ds.GetMetadataItem("COMPRESSION", "IMAGE_STRUCTURE"), "DEFLATE")
+        # Below the triangle's diagonal is outside the area: white
+        corner = [ds.GetRasterBand(i).ReadAsArray(0, ds.RasterYSize - 1, 1, 1)[0][0] for i in (1, 2, 3)]
+        self.assertEqual(corner, [255, 255, 255])
+
+    def test_jpeg_comes_zipped_with_its_world_file_prj_and_crs_and_the_world_file_alone_places_it(self):
+        from osgeo import gdal
+        p, result = self.make({"scale": 4, "format": "jpg"})
+        files = self.unzip(result)
+        name = "Field-7-orthophoto-2m"
+        self.assertEqual(sorted(files), [name + ".jgw", name + ".jpg", name + ".jpg.aux.xml", name + ".prj"])
+        xres, yres = p["job"]["tr"]
+        xmin, _ymin, _xmax, ymax = p["job"]["te"]
+        with open(files[name + ".jgw"]) as f:
+            world = [float(line) for line in f.read().split()]
+        for got, expected in zip(world, [xres, 0, 0, -yres, xmin + xres / 2, ymax - yres / 2]):
+            self.assertAlmostEqual(got, expected, places=6)
+        with open(files[name + ".prj"]) as f:
+            self.assertTrue(f.read().startswith("PROJCS["))
+        ds = gdal.Open(files[name + ".jpg"])
+        self.assertEqual((ds.RasterXSize, ds.RasterCount), (53, 3))
+        self.assertEqual(ds.GetSpatialRef().GetAuthorityCode(None), "32615")
+        ds = None
+        # Without GDAL's sidecar (CAD), the world file alone places it
+        os.remove(files[name + ".jpg.aux.xml"])
+        ds = gdal.Open(files[name + ".jpg"])
+        self.assertAlmostEqual(ds.GetGeoTransform()[0], xmin, places=6)
+        self.assertAlmostEqual(ds.GetGeoTransform()[5], -yres, places=6)
+
+    def test_png_transparent_keeps_the_alpha_clear_outside_the_area(self):
+        from osgeo import gdal
+        triangle = self.polygon((0.1, 0.1), (0.9, 0.1), (0.9, 0.9))
+        _p, result = self.make({"area": triangle, "format": "png", "background": "transparent"})
+        files = self.unzip(result)
+        self.assertEqual(sorted(files), ["Field-7-orthophoto-area.pgw", "Field-7-orthophoto-area.png",
+                                         "Field-7-orthophoto-area.png.aux.xml", "Field-7-orthophoto-area.prj",
+                                         "boundary.dxf", "boundary.geojson"])
+        ds = gdal.Open(files["Field-7-orthophoto-area.png"])
+        self.assertEqual(ds.RasterCount, 4)
+        alpha = ds.GetRasterBand(4).ReadAsArray()
+        self.assertEqual(alpha[-1][0], 0)
+        self.assertEqual(alpha[2][-3], 255)
+
+    def test_kmz_is_a_super_overlay(self):
+        _p, result = self.make({"scale": 2, "format": "kmz"})
+        self.assertTrue(result["file"].endswith("Field-7-orthophoto-1m.kmz"), result)
+        with zipfile.ZipFile(result["file"]) as z:
+            self.assertIn("doc.kml", z.namelist())
+
+    def test_the_tasks_crop_cuts_a_whole_export(self):
+        self.set_crop(self.rectangle(0.25, 0.25, 0.75, 0.75))
+        self.assertTrue(self.client.get(self.url).json()["crop"])
+        p, result = self.make({})
+        self.assertFalse(p["unchanged"])
+        self.assertTrue(104 <= p["width"] <= 108, p["width"])
+        self.assertTrue(result["file"].endswith("Field-7-orthophoto.tif"), result)
+        # An area half outside the crop is cut to it
+        p = self.plan({"area": self.rectangle(0.5, 0.25, 0.95, 0.75)})
+        self.assertTrue(50 <= p["width"] <= 55, p["width"])
+        res = self.post({"area": self.rectangle(0.8, 0.8, 0.95, 0.95), "dry_run": True})
+        self.assertEqual(res.json()["detail"], "The area is outside the task's crop")
+
+    def test_a_crop_it_cant_read_refuses_the_export_rather_than_export_more(self):
+        with mock.patch.object(export, "_crop_json", return_value='{"type": "Point", "coordinates": [0, 0]}'):
+            res = self.post({"dry_run": True})
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(res.json()["detail"], "The task's crop must be a GeoJSON Polygon")
+
+    def test_progress_goes_up_to_100(self):
+        seen = []
+        _p, result = self.make({"scale": 2, "format": "png"}, progress_callback=lambda s, perc: seen.append(perc))
+        self.assertIn("file", result)
+        self.assertEqual(seen[-1], 100)
+        self.assertEqual(seen, sorted(seen))
+
+    def test_gdal_s_progress_output_is_read_as_it_comes(self):
+        # As both pinned images' gdalwarp writes it (captured 2026-11-30, GDAL 3.8.4 and 3.4.1)
+        _folder, log = self.fake_tools(gdalwarp=(
+            "echo 'Using band 4 of source image as alpha.'; echo 'Creating output file that is 106P x 106L.'\n"
+            "printf 'Processing bands.vrt [1/1] : 0...10...20...30.'; sleep 1.3\n"
+            "printf '..40...50...60.'; sleep 1.3\n"
+            "printf '..70...80...90...100 - done.\\n'\n"
+            'for last; do :; done; : > "$last"'))
+        seen = []
+        _p, result = self.make({"scale": 2}, progress_callback=lambda s, perc: seen.append(perc))
+        self.assertIn("file", result)
+        self.assertEqual(self.ran(log), ["gdalwarp"])
+        self.assertTrue(any(0 < v < 90 for v in seen), seen)
+        self.assertEqual(seen[-1], 100)
+
+    def test_a_failing_gdal_tool_s_message_is_the_job_s_error_and_its_folder_is_removed(self):
+        _folder, log = self.fake_tools(gdalwarp='echo "Warning 1: a detail" >&2; echo "ERROR 1: something broke" >&2; exit 1')
+        p, result = self.make({"scale": 2})
+        self.assertEqual(result, {"error": "The export failed: gdalwarp failed (exit code 1): Warning 1: a detail "
+                                           "ERROR 1: something broke"})
+        self.assertFalse(os.path.exists(p["job"]["folder"]))
+        self.assertEqual(self.ran(log), ["gdalwarp"])
+
+    def test_a_hung_gdal_tool_is_stopped_at_the_deadline(self):
+        folder, _log = self.fake_tools(gdalwarp="echo $$ > PIDFILE; exec sleep 300")
+        started = time.time()
+        p, result = self.make({"scale": 2}, job={"deadline": 1})
+        self.assertEqual(result, {"error": "The export took too long and was stopped"})
+        self.assertLess(time.time() - started, 10)
+        self.assertGone(os.path.join(folder, "pid"))
+        self.assertFalse(os.path.exists(p["job"]["folder"]))
+
+    def test_a_tool_that_ignores_sigterm_is_killed(self):
+        folder, _log = self.fake_tools(gdalwarp="trap '' TERM; echo $$ > PIDFILE; while :; do sleep 0.1; done")
+        started = time.time()
+        _p, result = self.make({"scale": 2}, job={"deadline": 1, "grace": 1})
+        self.assertEqual(result["error"], "The export took too long and was stopped")
+        self.assertLess(time.time() - started, 10)
+        self.assertGone(os.path.join(folder, "pid"))
+
+    def test_a_tool_killed_by_a_signal_is_reported(self):
+        self.fake_tools(gdalwarp="kill -9 $$")
+        _p, result = self.make({"scale": 2})
+        self.assertEqual(result["error"], "The export failed: gdalwarp failed (exit code -%d): no message"
+                         % signal.SIGKILL)
+
+    def test_a_cancelled_job_stops_its_tool_and_removes_its_folder(self):
+        folder, _log = self.fake_tools(gdalwarp="echo $$ > PIDFILE; exec sleep 300")
+        cancel_at = time.time() + 0.5
+        p, result = self.make({"scale": 2}, should_cancel=lambda: time.time() > cancel_at)
+        self.assertEqual(result, {"error": "Cancelled"})
+        self.assertGone(os.path.join(folder, "pid"))
+        self.assertFalse(os.path.exists(p["job"]["folder"]))
+
+    def test_a_full_disk_is_reported_as_such_from_a_tool_or_from_writing(self):
+        self.fake_tools(gdalwarp='echo "ERROR 3: out.tif: No space left on device" >&2; exit 1')
+        p, result = self.make({"scale": 2})
+        self.assertEqual(result, {"error": "The server ran out of disk space"})
+        self.assertFalse(os.path.exists(p["job"]["folder"]))
+
+    def test_a_full_disk_while_laying_the_image_on_white_is_reported_as_such(self):
+        # The job's own writing (rasterio, numpy): np.clip makes each window it writes on a white background
+        with mock.patch("numpy.clip", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            p, result = self.make({"scale": 2, "format": "gtiff-cad"})
+        self.assertEqual(result, {"error": "The server ran out of disk space"})
+        self.assertFalse(os.path.exists(p["job"]["folder"]))
+
+    def test_an_orthophoto_removed_meanwhile_is_reported_as_such(self):
+        p = self.plan({"scale": 2})
+        os.remove(self.raster)
+        self.assertEqual(export.make(p["job"]), {"error": "The orthophoto is no longer available"})
+        self.assertFalse(os.path.exists(p["job"]["folder"]))
+
+    def test_a_failing_progress_update_or_cancel_check_doesnt_stop_the_export(self):
+        def broken(*args):
+            raise RuntimeError("result backend down")
+        _p, result = self.make({"scale": 2, "format": "png"}, progress_callback=broken, should_cancel=broken)
+        self.assertIn("file", result)

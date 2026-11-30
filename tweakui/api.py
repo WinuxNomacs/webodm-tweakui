@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from contextlib import contextmanager
 
@@ -18,7 +19,9 @@ from app.plugins.views import TaskView
 
 from app.models import Task
 
-from . import access, custom_themes, frames, performance, settings, storage, themes, tile_cache
+from . import access, custom_themes, export, frames, performance, settings, storage, themes, tile_cache
+
+logger = logging.getLogger("app.logger")
 
 
 @contextmanager
@@ -238,6 +241,48 @@ class FramesView(TaskView):
             return Response({"frames": frames.find(task, request.data)})
         except frames.FramesError as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class ExportView(TaskView):
+    """/api/plugins/tweakui/export/<project>/<task>, 2D Map > Advanced Orthophoto Export (export.py), for a user who
+    has it on and may see the task (WebODM's task permissions). GET: the orthophoto (export.describe). POST: an
+    export: {area, scale or resolution, epsg, format, background}; with dry_run, what it would make (export.summary);
+    otherwise {celery_task_id, filename} for WebODM's /api/workers/, or {url, filename} when nothing would change"""
+
+    def task(self, request, project_pk, pk):
+        task = self.get_and_check_task(request, pk)
+        if str(task.project_id) != str(project_pk):
+            raise exceptions.NotFound()
+        if not settings.load(request.user)["ortho_export"]:
+            raise exceptions.PermissionDenied("Advanced Orthophoto Export is off in your TweakUI settings")
+        return task
+
+    def answer(self, work):
+        try:
+            return Response(work())
+        except export.NoOrthophoto as e:
+            return Response({"detail": str(e)}, status=status.HTTP_404_NOT_FOUND)
+        except export.ExportError as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.exception("TweakUI export")
+            return Response({"detail": "The export could not be started: %s" % e},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def get(self, request, project_pk=None, pk=None):
+        task = self.task(request, project_pk, pk)
+        return self.answer(lambda: export.describe(task))
+
+    def post(self, request, project_pk=None, pk=None):
+        task = self.task(request, project_pk, pk)
+        data = request.data if isinstance(request.data, dict) else None
+        dry_run = bool(data and data.get("dry_run"))
+
+        def work():
+            p = export.plan(task, data)
+            return export.summary(p) if dry_run else export.start(task, p)
+
+        return self.answer(work)
 
 
 class StorageView(APIView):

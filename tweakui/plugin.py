@@ -6,7 +6,7 @@ from django.utils.translation import gettext_lazy as _
 from app.plugins import Menu, MountPoint, PluginBase
 
 from . import access, custom_themes, features, settings, themes
-from .api import (AccessView, CachedTiles, FramesView, PerformanceLiveView, PerformanceView, PublishedExportView, PublishedImportView, PublishedThemeView, PublishedView,
+from .api import (AccessView, CachedTiles, ExportView, FramesView, PerformanceLiveView, PerformanceView, PublishedExportView, PublishedImportView, PublishedThemeView, PublishedView,
                   RemovePhotosView, SettingsView, StorageTaskView, StorageView, ThemePreviewView, ThemesExportView, ThemesImportView,
                   ThemesView, ThemeView, TileVersionView, settings_script)
 
@@ -125,4 +125,5 @@ class Plugin(PluginBase):
             MountPoint(r"performance/(?P<project_pk>[^/.]+)/(?P<pk>[^/.]+)/remove-photos$", RemovePhotosView.as_view()),
             MountPoint(r"storage/(?P<project_pk>[^/.]+)/(?P<pk>[^/.]+)$", StorageTaskView.as_view()),
             MountPoint(r"frames/(?P<project_pk>[^/.]+)/(?P<pk>[^/.]+)$", FramesView.as_view()),
+            MountPoint(r"export/(?P<project_pk>[^/.]+)/(?P<pk>[^/.]+)$", ExportView.as_view()),
         ]
