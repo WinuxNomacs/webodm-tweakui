@@ -38,6 +38,25 @@ screenshots back to look at them, and read the page's console messages.
 - `html.tweakui` is set, `/plugins/tweakui/core.js`, `main.js` and `main.css` load, and the console has no `TweakUI <feature>:` error (a feature's guarded error).
 - The browser console has no new errors.
 
+## Advanced Orthophoto Export's engine (its API and worker job)
+
+`python3 dev/export-check.py BASE USER PASSWORD OUTDIR [PROJECT TASK]` runs every kind of export through the API on
+WebODM's worker (it turns the account's `ortho_export` on and back as it was) and downloads the files to OUTDIR in
+the scratchpad; `dev/export-inspect.py` (its docstring has the `docker run`, with the stack's pinned webapp image
+from `dev/webodm.sh`) shows them as GDAL reads them. Check the sizes and resolutions, the CRS (also for JPEG and PNG,
+from their `.aux.xml`), `II*` (a classic TIFF) and full-width 16-row strips for GeoTIFF (CAD), white or a clear alpha
+outside an area, and the zips' world file, `.prj` and boundary files.
+
+- 3.3.2 has no tasks: make a zip holding `odm_orthophoto/odm_orthophoto.tif` (copied from a 4.0.0 task with
+  `docker cp`), create a project named "Live check export", and import the zip
+  (`POST /api/projects/<id>/tasks/import`, a `file`, `--form-string name=...`); a crop set on that task (PATCH the
+  task's `crop`) checks 3.3.2's GEOS crop.
+- Afterwards: delete that project (`DELETE /api/projects/<id>/`), the import's upload in the stack's
+  `/webodm/app/media/tmp` (a `tmp*.upload` of the zip's size and time) and the jobs' `tweakui-export-*` folders there
+  (in `tw-worker` / `tw3-worker`; list them before the check: anything older is not the check's), and OUTDIR.
+- A failure test that kills nothing (a mutation of `stop()`) leaves its fake tool running in `tw-webapp`: find it by
+  its command line under `/proc` and stop it by PID.
+
 ## Before and afterwards
 
 Note what is there already: the user works on this server too. Give everything the check creates a name of its

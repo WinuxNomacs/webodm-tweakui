@@ -265,6 +265,10 @@ CATEGORIES = [
                            "for the tiles you stop at."),
                     scripts=["map_tiles.js"]),
         ]),
+    ], settings=[
+        # Advanced Orthophoto Export (export.py, api.ExportView): the API answers only a user who has it on. No label
+        # until its Export dialog comes (it has no control on the settings page meanwhile)
+        Setting("ortho_export", False),
     ]),
     Category("map3d", _("3D Map"), "fa fa-cube fa-fw", groups=[
         Group(_("Controls"), [

@@ -3,14 +3,11 @@
 ## Phases (current and upcoming)
 
 **Up next**
-- **Advanced Orthophoto Export, phase 1: the export engine** (asked in chat, 2026-11-30; decided) — the server
-  side: an orthophoto (whole, or the area of a GeoJSON shape) at a chosen resolution, CRS and format, as a WebODM
-  worker job. See "Orthophoto Export".
-
-**Then**
 - **Advanced Orthophoto Export, phase 2: the Export dialog from Download Assets** — an "Orthophoto (Downscaled)"
   entry in the Download Assets menu (the dashboard's task panel and the map) opens TweakUI's Export dialog for the
-  whole orthophoto.
+  whole orthophoto. Gives the setting its label, docs, screenshot and changelog line. See "Orthophoto Export".
+
+**Then**
 - **Advanced Orthophoto Export, phase 3: the 2D map's Export control** — a control on the 2D map: draw a
   rectangle, circle or polygon, or take the whole orthophoto, and export it through the same dialog; several
   overlapping tasks exported together.
@@ -35,6 +32,11 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **Advanced Orthophoto Export, phase 1: the export engine** (asked in chat, 2026-11-30) — branch
+  `ortho-export-engine`: `tweakui/export.py` (describe, plan, start, and `make`, the worker job), `api.ExportView`
+  (`/api/plugins/tweakui/export/<project>/<task>`), the `ortho_export` setting (no label yet) in `features.py`;
+  tests `TestOrthophotoExport` (29) in `tests/test_tweakui.py`; live check `dev/export-check.py` and
+  `dev/export-inspect.py` (the `live-check` skill). See "Phase 1: the export engine", "Built".
 - **Release 1.1.0** (2026-11-12, asked: cut it, push it, and the WebODM-Plugins pull request) — branch
   `release/1.1.0`: manifest 1.1.0 (still experimental), CHANGELOG `1.1.0 (2026-11-12)` (a Performance View line a
   later change overtook dropped). `dist/tweakui-1.1.0.zip`, sha256
@@ -1116,7 +1118,7 @@ orthophoto too, with the same options as the menu.
 CRS and are snapped to one pixel grid and extent so they overlay exactly (in CAD too); the picker also lists the
 tasks shown through Ortho Overlays; a task the area misses is left out with a note in the zip.
 
-### Phase 1: the export engine (planned 2026-11-30)
+### Phase 1: the export engine (planned 2026-11-30) — done
 
 Branch `ortho-export-engine`. Server side only, no page script yet: the setting, the API, the worker function,
 their tests. The dialog (phase 2) is its first user; until then it is exercised through the API.
@@ -1216,6 +1218,29 @@ job folder in `MEDIA_TMP`:
   QGIS (in a container or the host's), and timed on a large orthophoto at 1x and 8x. The Windows app: the GDAL
   tools on `PATH` for a plugin's worker job (unknown).
 - Ruff, ESLint, Jest (the features list test), the full Django suite before the merge.
+
+**Built** (2026-11-30), with what changed from the plan:
+- The setting has no label in phase 1, so the settings page shows no checkbox that does nothing yet; phase 2 gives it
+  its label, summary, docs page, screenshot and changelog line (phase 1 changes nothing a user sees).
+- Full size keeps the orthophoto's x and y resolutions apart (WebODM's fixture has 0.50033 x 0.50014 m pixels): the
+  answers have `resolution` and `resolution_y`; smaller than full size is square.
+- JPEG and PNG zips also hold GDAL's `.aux.xml`: GDAL (so QGIS) reads the CRS from it, not from the `.prj`, and
+  found none without it (seen live); the world file alone still places the image (a test removes the sidecar).
+- 3.3.2's crop is read from its WKT: `GEOSGeometry.json` goes through GDAL 3, which writes EPSG:4326 latitude
+  first, so the crop came out swapped (found live; the 3.3.2 suite's crop test failed on it before the fix). A crop
+  that can't be read now refuses the export (it was ignored, which would export more than the task shows).
+- The composite's progress overshot (180%) on an image shorter than one 512-row window: fixed, a test covers it.
+- A GDAL tool's failure is logged without a Python traceback (its message is the useful part).
+- Checked: Ruff, ESLint, Jest (422); Django on 4.0.0 and 3.3.2 (`test_tweakui` with the 29 new tests, and
+  `app.tests.test_plugins`); three failure tests seen failing with their handling removed (no SIGKILL, no full-disk
+  message, no progress guard). Live on both stacks through the real worker: the five formats whole at 4x, a circle
+  (transparent PNG), an area (GeoTIFF CAD), EPSG:3435 (US survey feet), full size and 8x, a cancel, a non-RGB
+  (thermal) orthophoto refused for the RGB formats and exported raw, and on 3.3.2 a cropped task; the files read with
+  GDAL 3.8.4 and 3.4.1 (not opened in QGIS or CAD: no QGIS here, Civil 3D is the user's to try).
+- Timing: the dev stacks' orthophotos are small (49 MB, 4935 x 5198 px): a full-size GeoTIFF (CAD) took 3 to 5 s
+  end to end, 8x under 1.1 s. A large orthophoto's time is not measured.
+- Not checked: WebODM's Windows app (the GDAL tools on `PATH` for a plugin's worker job): with phase 2, which has
+  something to click there.
 
 
 
