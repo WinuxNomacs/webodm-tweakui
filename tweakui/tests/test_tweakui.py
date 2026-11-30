@@ -2855,7 +2855,7 @@ class TestOrthophotoExport(ExportTestCase):
         with mock.patch.object(export, "_crop_json", return_value='{"type": "Point", "coordinates": [0, 0]}'):
             res = self.post({"dry_run": True})
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(res.json()["detail"], "The task's crop must be a GeoJSON Polygon")
+        self.assertEqual(res.json()["detail"], "The task's crop can't be read")
 
     def test_progress_goes_up_to_100(self):
         seen = []
@@ -2942,6 +2942,107 @@ class TestOrthophotoExport(ExportTestCase):
             raise RuntimeError("result backend down")
         _p, result = self.make({"scale": 2, "format": "png"}, progress_callback=broken, should_cancel=broken)
         self.assertIn("file", result)
+
+
+    # The release review of 1.2.0
+
+    def test_an_area_in_another_crs_is_densified_in_the_orthophotos_own_units(self):
+        # Densified in metres with a step in degrees, a 100 m area once took 37 million points and 1.6 GB
+        from osgeo import ogr
+        steps = []
+        real = ogr.Geometry.Segmentize
+
+        def spy(geom, step):
+            steps.append(step)
+            return real(geom, step)
+        with mock.patch.object(ogr.Geometry, "Segmentize", spy):
+            self.dry({"area": self.rectangle(0.2, 0.2, 0.8, 0.8), "epsg": 4326})
+        self.assertEqual(len(steps), 1)
+        self.assertGreaterEqual(steps[0], abs(self.gt[1]))
+
+    def test_a_task_named_with_a_leading_dash_or_a_non_latin_word_exports(self):
+        # WebODM's file name then starts with "-", which GDAL took for an option
+        for name, filename in (("- Field 7", "Field-7-orthophoto-1m.tif"), ("Поле 7", "7-orthophoto-1m.tif")):
+            Task.objects.filter(pk=self.task.pk).update(name=name)
+            p, result = self.make({"scale": 2})
+            self.assertNotIn("error", result, name)
+            self.assertEqual(p["filename"], filename)
+            p, result = self.make({"scale": 2, "format": "png"})
+            self.assertNotIn("error", result, name)
+
+    def test_a_crop_webodm_stores_as_a_multipolygon_or_a_self_touching_ring_is_read(self):
+        # 3.3.2 stores the crop cut by the extent (a MultiPolygon); 4.1.0's clip can leave a ring touching itself
+        a, b = self.rectangle(0.1, 0.1, 0.4, 0.4), self.rectangle(0.6, 0.6, 0.9, 0.9)
+        self.set_crop({"type": "MultiPolygon", "coordinates": [a["coordinates"], b["coordinates"]]})
+        p, result = self.make({"scale": 2})
+        self.assertNotIn("error", result)
+        self.assertLess(p["width"], 106)
+        touching = self.polygon((0.1, 0.1), (0.9, 0.1), (0.5, 0.5), (0.9, 0.9), (0.1, 0.9), (0.5, 0.5))
+        self.set_crop(touching)
+        p, result = self.make({"scale": 2})
+        self.assertNotIn("error", result)
+        # A drawn area that crosses itself is still refused
+        res = self.post({"area": touching, "dry_run": True})
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("crosses itself", res.json()["detail"])
+
+    def test_an_export_must_leave_a_tenth_of_the_disk_free(self):
+        p = self.plan({"scale": 2})
+        total = 1000 * p["needed"]
+        usage = shutil.disk_usage(self.tmp)._replace(total=total, free=total // 10 + p["needed"] // 2)
+        with mock.patch.object(export.shutil, "disk_usage", return_value=usage):
+            res = self.post({"scale": 2, "dry_run": True})
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("10% of the server's disk free", res.json()["detail"])
+        usage = usage._replace(free=total // 10 + p["needed"] * 2)
+        with mock.patch.object(export.shutil, "disk_usage", return_value=usage):
+            self.dry({"scale": 2})
+
+    def test_malformed_values_are_refused_with_a_sentence_not_a_500(self):
+        # Red, green and blue named, so Plant Health gets as far as its colours
+        Task.objects.filter(pk=self.task.pk).update(orthophoto_bands=[
+            {"name": "red", "description": "red"}, {"name": "green", "description": "green"},
+            {"name": "blue", "description": "blue"}, {"name": "alpha", "description": None}])
+        for data, words in (({"format": ["png"]}, "Unknown format"), ({"layer": ["dsm"]}, "Unknown layer"),
+                            ({"background": ["white"]}, "Background must be"), ({"epsg": 10 ** 12}, "Unknown EPSG code"),
+                            ({"epsg": True}, "EPSG must be a whole number"),
+                            ({"layer": "plant", "formula": ["VARI"]}, "Plant Health"),
+                            ({"layer": "plant", "formula": "VARI", "bands": 5}, "Plant Health"),
+                            ({"layer": "plant", "format": "png", "rescale": {"a": 1}}, "Rescale must be"),
+                            ({"layer": "plant", "format": "png", "color_map": ["viridis"]}, "Unknown colour map")):
+            res = self.post(dict(data, dry_run=True))
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, (data, res.content[:200]))
+            self.assertIn(words, res.json()["detail"], data)
+        # A several-layer request's layer (the project's endpoint)
+        with self.assertRaisesRegex(export.ExportError, "Unknown layer"):
+            export._layers({"layers": [{"layer": ["dsm"]}]})
+
+    def test_a_crs_that_isnt_a_map_projection_or_lat_lon_is_refused(self):
+        for epsg in (4978, 5773):
+            res = self.post({"epsg": epsg, "dry_run": True})
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, epsg)
+            self.assertIn("EPSG:%d isn't a map projection or latitude and longitude" % epsg, res.json()["detail"])
+
+    def test_a_failed_tools_message_names_files_not_the_servers_folders(self):
+        _folder, _log = self.fake_tools(gdalwarp='echo "ERROR 1: $PWD/values.tif: cannot write to %s" >&2; exit 1'
+                                        % self.raster)
+        _p, result = self.make({"scale": 2})
+        self.assertIn("error", result)
+        self.assertNotIn(self.tmp, result["error"])
+        self.assertNotIn(os.path.dirname(self.raster), result["error"])
+        self.assertIn("odm_orthophoto.tif", result["error"])
+
+    def test_stop_is_heard_while_the_zip_is_written(self):
+        writes = []
+        real = zipfile.ZipFile.write
+
+        def write(z, *args, **kwargs):
+            writes.append(args[1] if len(args) > 1 else args[0])
+            return real(z, *args, **kwargs)
+        with mock.patch.object(zipfile.ZipFile, "write", write):
+            _p, result = self.make({"area": self.rectangle(0.2, 0.2, 0.6, 0.5)}, should_cancel=lambda: bool(writes))
+        self.assertEqual(result, {"error": "Cancelled"})
+        self.assertEqual(len(writes), 1)
 
 
 class TestOrthophotoExportSeveral(ExportTestCase):
@@ -3065,6 +3166,26 @@ class TestOrthophotoExportSeveral(ExportTestCase):
         p = self.plan_many([self.task, self.second], {"scale": 2})
         self.assertEqual(export.make(p["job"]), {"error": "Field 8: The export failed: gdalwarp failed (exit code 1): ERROR 1: broke"})
         self.assertFalse(os.path.exists(p["job"]["folder"]))
+
+
+    # The release review of 1.2.0
+
+    def test_the_zips_boundary_is_the_drawn_area_not_the_first_tasks_crop(self):
+        area = self.rectangle(0.1, 0.1, 0.9, 0.9)
+        self.set_crop(self.rectangle(0.0, 0.0, 0.5, 0.5))
+        p = self.plan_many([self.task, self.second], {"area": area, "scale": 2})
+        from osgeo import ogr
+        boundary = ogr.CreateGeometryFromJson(p["job"]["boundary"])
+        self.assertAlmostEqual(boundary.GetArea(), ogr.CreateGeometryFromJson(json.dumps(area)).GetArea(), places=12)
+
+    def test_more_than_twenty_task_ids_are_refused_before_any_is_looked_up(self):
+        import uuid
+        ids = [str(uuid.uuid4()) for _ in range(export.MAX_TASKS + 1)]
+        with CaptureQueriesContext(connection) as queries:
+            res = self.post_many({"tasks": ids, "dry_run": True})
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("At most %d tasks" % export.MAX_TASKS, res.json()["detail"])
+        self.assertFalse([q for q in queries.captured_queries if "app_task" in q["sql"]])
 
 
 class TestMapExportLayers(ExportTestCase):
@@ -3305,6 +3426,20 @@ class TestMapExportLayers(ExportTestCase):
             p, result = self.make({"layer": "dsm", "format": "png"}, should_cancel=lambda: cancelled[0])
         self.assertEqual(result, {"error": "Cancelled"})
         self.assertFalse(os.path.exists(p["job"]["folder"]))
+
+
+    # The release review of 1.2.0
+
+    def test_xyz_points_in_latitude_and_longitude_keep_their_decimals(self):
+        _p, result = self.make({"layer": "dsm", "format": "xyz", "epsg": 4326, "scale": 4})
+        self.assertNotIn("error", result)
+        files = self.unzip(result)
+        name = next(n for n in files if n.endswith(".xyz"))
+        with open(files[name]) as f:
+            x, y, z = f.readline().split()
+        self.assertGreaterEqual(len(x.split(".")[1]), 8)
+        self.assertGreaterEqual(len(y.split(".")[1]), 8)
+        self.assertEqual(len(z.split(".")[1]), 3)
 
 
 def gdal_open(path):
