@@ -4,15 +4,11 @@
 
 **Up next**
 - **Advanced Orthophoto Export on WebODM's Windows app** — a check, when the user runs the app: upgrade TweakUI from
-  a new zip (`release-check` skill), the user restarts WebODM (phases 1 to 3 add Python), then export each format
+  a new zip (`release-check` skill), the user restarts WebODM (phases 1 to 4 add Python), then export each format
   from the dialog, and an area of two tasks from the map's Export control: whether a plugin's worker job finds the GDAL tools there (`gdalwarp`, `gdal_translate`,
-  `ogr2ogr` on `PATH`). The app wasn't running when phase 2 was built (2026-11-30).
+  `ogr2ogr` on `PATH`), and phase 4's layers (WebODM's `export_raster` for Plant Health and the painted ones). The app wasn't running when phases 2 to 4 were built (2026-11-30).
 
 **Then**
-- **Advanced Orthophoto Export, phase 4: more layers** (planned 2026-11-30, decided) — the DSM, DTM and Plant
-  Health (Thermal for a thermal task) in the dialog and the map control, each layer its own row and format; elevation
-  as GeoTIFF, ASCII Grid or XYZ, in the CRS's unit; Download Assets entries for the DSM and DTM; the setting renamed
-  "Advanced Map Export". See "Phase 4: more layers".
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
 
 **Later**
@@ -32,6 +28,14 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **Advanced Map Export, phase 4: more layers** (2026-11-30) — branch `ortho-export-layers`: `tweakui/export.py`
+  (`LAYERS`, `describe`'s layers, `plan`'s `layer`, `z_factor` and `clamp`, `plan_many` over layers, `make`'s DEM and
+  Plant Health paths through WebODM's `export_raster`, ASCII Grid and XYZ writers), `ortho_export.js` (the Layers
+  rows, Surface Model (Advanced) and Terrain Model (Advanced) entries, the first line following the ticked layer),
+  `ortho_export_map.js` (the map's layer types and colours), the setting renamed Advanced Map Export; tests
+  `TestMapExportLayers` (19), `__tests__/ortho_export.test.js` (43), `__tests__/ortho_export_map.test.js` (30);
+  screenshot `ortho-export-layers`, docs "Layers" in `docs/map-2d.md`; live check `dev/export-layers-check.js` (both
+  stacks), `dev/export-inspect.py` reading every image, `.asc` and `.xyz`. See "Phase 4: more layers".
 - **Advanced Orthophoto Export, phase 3: the 2D map's Export control** (2026-11-30) — branch `ortho-export-map`:
   `tweakui/public/ortho_export_map.js` (the button, panel, drawing and handles), `ortho_export.js`'s dialog with an
   area and a Tasks list, `export.py`'s `plan_many`, `make`'s parts and `api.ExportManyView`
@@ -1546,6 +1550,20 @@ colours, grids); screenshot `ortho-export-layers`; docs; selector check.
    keep working.
 7. **Thermal**: for a thermal task the Plant Health row is named "Thermal", as WebODM's map names it; raw values are
    what WebODM's formula gives, coloured ones painted as on the map.
+
+**Built** (2026-11-30):
+- XYZ measured: a 1-million-pixel DSM wrote in 1.48 s at about 31 bytes a point, zipped to about a seventh; the
+  limit is 100 million points (`XYZ_LIMIT`), refused before Download with the way out (coarser, or an area).
+- Plant Health raw is WebODM's `export_raster` (format GeoTIFF, the expression) on the warped bands, so its values
+  are WebODM's own formula's. A formula whose automatic band order doesn't match the task's bands
+  (`get_auto_bands` with no match: NDVI on RGB) isn't offered, since WebODM would read the wrong bands.
+- 3.3.2's `gdalwarp` has no `-b`: a DEM's band is picked through a VRT (`gdal_translate -of VRT -b 1`).
+- `discrete_ndvi` and `better_discrete_ndvi` aren't offered: `export_raster` can't paint them on either version.
+- The map's `?t=dsm` doesn't choose the map type; the live check presses WebODM's map type button.
+- The selector check finds `ortho_export.dsm` only on a stack with a task that has a Surface Model (3.3.2 has none
+  unless imported); the Terrain Model's item isn't checked, since many tasks have none.
+- Open: the map panel's **Whole Orthophoto** button and its "No orthophoto is shown on the map." message keep the
+  orthophoto's name though the Surface Model or Plant Health may be what is shown.
 
 
 ## Release review (asked in chat, 2026-11-12)

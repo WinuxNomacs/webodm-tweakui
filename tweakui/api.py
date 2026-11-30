@@ -259,7 +259,7 @@ def _export_answer(work):
 
 
 class ExportView(TaskView):
-    """/api/plugins/tweakui/export/<project>/<task>, 2D Map > Advanced Orthophoto Export (export.py), for a user who
+    """/api/plugins/tweakui/export/<project>/<task>, 2D Map > Advanced Map Export (export.py), for a user who
     has it on and may see the task (WebODM's task permissions). GET: the orthophoto (export.describe). POST: an
     export: {area, scale or resolution, epsg, format, background}; with dry_run, what it would make (export.summary);
     otherwise {celery_task_id, filename} for WebODM's /api/workers/, or {url, filename} when nothing would change"""
@@ -269,7 +269,7 @@ class ExportView(TaskView):
         if str(task.project_id) != str(project_pk):
             raise exceptions.NotFound()
         if not settings.load(request.user)["ortho_export"]:
-            raise exceptions.PermissionDenied("Advanced Orthophoto Export is off in your TweakUI settings")
+            raise exceptions.PermissionDenied("Advanced Map Export is off in your TweakUI settings")
         return task
 
     def answer(self, work):
@@ -309,7 +309,7 @@ class ExportManyView(TaskView):
                 raise exceptions.NotFound()
             tasks.append(task)
         if not settings.load(request.user)["ortho_export"]:
-            raise exceptions.PermissionDenied("Advanced Orthophoto Export is off in your TweakUI settings")
+            raise exceptions.PermissionDenied("Advanced Map Export is off in your TweakUI settings")
         project = tasks[0].project if tasks else None
         dry_run = bool(data.get("dry_run"))
 

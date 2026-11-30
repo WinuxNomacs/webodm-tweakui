@@ -82,7 +82,7 @@
         return base + "?" + pairs.join("&");
     }
 
-    // The layer of a task's orthophoto, marked with its task (Advanced Orthophoto Export's map control lists the tasks
+    // The layer of a task's orthophoto, marked with its task (Advanced Map Export's map control lists the tasks
     // whose orthophoto is on the map: WebODM's layers carry theirs in their meta)
     function layerFor(L, task, meta, index) {
         var b = meta.bounds.value;

@@ -85,10 +85,26 @@ describe("the menu entry", () => {
         expect(items[1].textContent.trim()).toBe("Orthophoto (Advanced)");
         expect(items[1].querySelector("i").className).toBe("far fa-image fa-fw");
         items[1].querySelector("a").click();
-        expect(opened).toHaveBeenCalledWith({project: "7", task: "abc"});
+        expect(opened).toHaveBeenCalledWith({project: "7", task: "abc"}, "orthophoto");
     });
 
-    test("is added once, again after WebODM redraws the list without it, and not without an Orthophoto item", () => {
+    test("Surface Model and Terrain Model items get theirs, opening the dialog with that layer", () => {
+        document.body.innerHTML = `<div class="asset-download-buttons"><ul class="dropdown-menu">
+            <li><a href="/api/projects/7/tasks/abc/download/orthophoto.tif"><i class="far fa-image fa-fw"></i> Orthophoto</a></li>
+            <li><a href="/api/projects/7/tasks/abc/download/dtm.tif"><i class="fa fa-chart-area"></i> Terrain Model</a></li>
+            <li><a href="/api/projects/7/tasks/abc/download/dsm.tif"><i class="fa fa-chart-area"></i> Surface Model</a></li>
+        </ul></div>`;
+        const opened = jest.fn();
+        ox.addEntries(document, opened);
+        const labels = [...document.querySelectorAll(".dropdown-menu li")].map(li => li.textContent.trim());
+        expect(labels).toEqual(["Orthophoto", "Orthophoto (Advanced)", "Terrain Model", "Terrain Model (Advanced)",
+            "Surface Model", "Surface Model (Advanced)"]);
+        document.querySelector('[data-layer="dsm"] a').click();
+        expect(opened).toHaveBeenCalledWith({project: "7", task: "abc"}, "dsm");
+        expect(document.querySelector('[data-layer="dtm"] i').className).toBe("fa fa-chart-area");
+    });
+
+    test("is added once, again after WebODM redraws the list without it, and not without an item it follows", () => {
         const list = menu();
         ox.addEntries(document, jest.fn());
         ox.addEntries(document, jest.fn());
@@ -96,7 +112,7 @@ describe("the menu entry", () => {
         list.querySelector("." + ox.ENTRY).remove();
         ox.addEntries(document, jest.fn());
         expect(list.querySelectorAll("." + ox.ENTRY).length).toBe(1);
-        const none = menu("dsm.tif");
+        const none = menu("textured_model.zip");
         ox.addEntries(document, jest.fn());
         expect(none.querySelector("." + ox.ENTRY)).toBeNull();
     });
@@ -123,7 +139,8 @@ describe("the menu entry", () => {
 
     test("reads the ids from WebODM's link only", () => {
         expect(ox.idsOf("/api/projects/3/tasks/9d04-aa/download/orthophoto.tif")).toEqual({project: "3", task: "9d04-aa"});
-        expect(ox.idsOf("/api/projects/3/tasks/9d04/download/dsm.tif")).toBeNull();
+        expect(ox.idsOf("/api/projects/3/tasks/9d04/download/dsm.tif")).toEqual({project: "3", task: "9d04"});
+        expect(ox.idsOf("/api/projects/3/tasks/9d04/download/report.pdf")).toBeNull();
         expect(ox.idsOf(null)).toBeNull();
     });
 });
@@ -519,5 +536,164 @@ describe("an area and several tasks (the 2D map's Export control)", () => {
         const {e} = openMany([{id: "abc", ticked: true}]);
         await flush();
         expect(e.tasksRow.hidden).toBe(true);
+    });
+});
+
+describe("layers: the Surface Model, Terrain Model and Plant Health", () => {
+    const MANY = "/api/plugins/tweakui/export/7";
+    const DSM_META = "/api/projects/7/tasks/abc/dsm/metadata";
+    const LAYERS = [
+        {id: "orthophoto", name: "Orthophoto", formats: ["gtiff-raw", "gtiff-cad", "jpg", "png", "kmz"]},
+        {id: "dsm", name: "Surface Model", width: 988, height: 1040, resolution: 0.05, formats: ["gtiff-raw", "asc", "xyz", "gtiff-cad", "jpg", "png", "kmz"],
+            color_maps: [{id: "viridis", label: "Viridis"}, {id: "jet", label: "Jet"}], defaults: {color_map: "viridis", hillshade: 6}},
+        {id: "plant", name: "Plant Health", formats: ["gtiff-raw", "gtiff-cad", "jpg", "png", "kmz"],
+            formulas: [{id: "VARI"}, {id: "GLI"}], color_maps: [{id: "rdylgn", label: "RdYlGn"}, {id: "magma", label: "Magma"}],
+            defaults: {formula: "VARI", bands: "auto", color_map: "rdylgn"}}
+    ];
+
+    function routes(overrides = {}) {
+        const base = defaultRoutes(overrides);
+        return (method, url, body) => {
+            if (overrides[method + " " + url]) return overrides[method + " " + url](body);
+            if (method === "GET" && url === API) return reply(Object.assign({}, INFO, {layers: LAYERS}));
+            if (method === "GET" && url === DSM_META) return reply({statistics: {1: {percentiles: [210.5, 218.25]}}});
+            if (method === "GET" && url.indexOf("/api/projects/7/tasks/abc/orthophoto/metadata?") === 0) {
+                return reply({statistics: {1: {percentiles: url.indexOf("formula=GLI") > 0 ? [-0.2, 0.3] : [-0.1, 0.4]}}});
+            }
+            if (method === "POST" && url === MANY && body.dry_run) {
+                return reply({parts: body.layers.map(l => ({task: "abc", layer: l.layer, width: l.layer === "dsm" ? 200 : 1000,
+                    height: 100, z_units: l.layer === "dsm" ? "m" : null})), missed: [], filename: "Field-7-export-4cm.zip",
+                    estimated_bytes: 5000, resolution: 0.01, units: "m", crs: INFO.crs, format: "gtiff-raw"});
+            }
+            if (method === "POST" && url === API && body.dry_run && body.layer) {
+                return reply({width: 99, height: 104, resolution: 0.05, units: "m", estimated_bytes: 41184,
+                    filename: "Field-7-dsm.tif", z_units: body.layer === "dsm" ? "ftUS" : null});
+            }
+            return base(method, url, body);
+        };
+    }
+
+    function openLayers(options = {}, overrides) {
+        const s = server(routes(overrides));
+        const c = clock();
+        const dialog = ox.openDialog(document, window, {project: "7", task: "abc"},
+            {fetch: s.fetch, $: null, navigate: jest.fn(), setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, now: c.now}, options);
+        return {dialog, s, c, e: dialog.elements, layers: dialog.layers};
+    }
+
+    const tick = (box, on = true) => { box.checked = on; box.dispatchEvent(new Event("change")); };
+    const choose = (sel, value) => { sel.value = value; sel.dispatchEvent(new Event("change")); };
+
+    test("the format row becomes Layers: the orthophoto ticked, the others listed unticked", async () => {
+        const {e, layers} = openLayers();
+        await flush();
+        expect(e.formatRow.querySelector(".control-label").textContent).toBe("Layers:");
+        expect(e.orthoHead.hidden).toBe(false);
+        expect(e.orthoTick.checked).toBe(true);
+        expect(Object.keys(layers)).toEqual(["orthophoto", "dsm", "plant"]);
+        expect(layers.dsm.box.checked).toBe(false);
+        expect(layers.dsm.select.hidden).toBe(true);
+        expect([...layers.dsm.select.options].map(o => o.textContent)).toEqual(["GeoTIFF (Elevation)", "ESRI ASCII Grid",
+            "XYZ Points", "GeoTIFF (CAD)", "JPEG + World File", "PNG + World File", "KMZ"]);
+    });
+
+    test("ticking the Surface Model makes one export of both layers, each with its own format", async () => {
+        const {s, c, e, layers} = openLayers();
+        await flush();
+        tick(layers.dsm.box);
+        await flush();
+        await c.run(ox.DRY_DELAY);
+        const dry = s.calls.filter(x => x.body && x.body.dry_run).pop();
+        expect(dry.url).toBe(MANY);
+        expect(dry.body.tasks).toEqual(["abc"]);
+        expect(dry.body.layers).toEqual([{layer: "orthophoto", format: "gtiff-cad"},
+            {layer: "dsm", format: "gtiff-raw", color_map: "viridis", hillshade: 6}]);
+        expect(e.result.textContent).toBe("Field 7, Orthophoto: 1000 x 100 px\nField 7, Surface Model: 200 x 100 px\n" +
+            "About 4.88 KB before compression: Field-7-export-4cm.zip\nElevations in metres.");
+    });
+
+    test("opened for the Surface Model alone, it is that layer's own export, painted with WebODM's range", async () => {
+        const {s, c, layers} = openLayers({layers: ["dsm"]});
+        await flush();
+        expect(layers.orthophoto.ticked).toBe(false);
+        choose(layers.dsm.select, "png");
+        await flush();
+        expect(layers.dsm.cmapSelect.hidden).toBe(false);
+        expect(layers.dsm.hillSelect.value).toBe("6");
+        expect(s.calls.filter(x => x.url === DSM_META).length).toBe(1);
+        choose(layers.dsm.hillSelect, "18");
+        await flush();
+        await c.run(ox.DRY_DELAY);
+        const dry = s.calls.filter(x => x.body && x.body.dry_run).pop();
+        expect(dry.url).toBe(API);
+        expect(dry.body).toEqual({dry_run: true, layer: "dsm", format: "png", color_map: "viridis", hillshade: 18,
+            rescale: [210.5, 218.25], scale: 4, background: "white"});
+    });
+
+    test("the map's colours are used as they are, without asking WebODM", async () => {
+        const {s, c, layers} = openLayers({layers: ["dsm"], paints: {dsm: {color_map: "jet", hillshade: 0, rescale: "200,220"}}});
+        await flush();
+        choose(layers.dsm.select, "jpg");
+        await flush();
+        await c.run(ox.DRY_DELAY);
+        expect(s.calls.filter(x => x.url === DSM_META).length).toBe(0);
+        const dry = s.calls.filter(x => x.body && x.body.dry_run).pop();
+        expect(dry.body).toMatchObject({color_map: "jet", hillshade: 0, rescale: [200, 220]});
+        expect(layers.dsm.cmapSelect.value).toBe("jet");
+    });
+
+    test("Plant Health's formula is chosen; another formula asks its own range", async () => {
+        const {s, c, layers} = openLayers({layers: ["plant"]});
+        await flush();
+        expect([...layers.plant.formulaSelect.options].map(o => o.value)).toEqual(["VARI", "GLI"]);
+        // Painted by default: its range asked at once
+        expect(layers.plant.format).toBe("gtiff-cad");
+        await flush();
+        expect(layers.plant.rescale).toEqual([-0.1, 0.4]);
+        choose(layers.plant.formulaSelect, "GLI");
+        await flush();
+        await c.run(ox.DRY_DELAY);
+        expect(layers.plant.rescale).toEqual([-0.2, 0.3]);
+        const dry = s.calls.filter(x => x.body && x.body.dry_run).pop();
+        expect(dry.body).toMatchObject({layer: "plant", formula: "GLI", bands: "auto", color_map: "rdylgn"});
+    });
+
+    test("no layer ticked says so; a layer's format is remembered", async () => {
+        const {e, layers} = openLayers();
+        await flush();
+        tick(e.orthoTick, false);
+        expect(e.result.textContent).toBe("Tick at least one layer.");
+        expect(e.downloadButton.disabled).toBe(true);
+        tick(layers.dsm.box);
+        choose(layers.dsm.select, "asc");
+        expect(JSON.parse(window.localStorage.getItem(ox.STORE)).layer_formats).toEqual({dsm: "asc"});
+    });
+
+    test("an elevation model's unit shows with its size", async () => {
+        const {c, e, layers} = openLayers({layers: ["dsm"]});
+        await flush();
+        expect(layers.dsm.ticked).toBe(true);
+        await c.run(ox.DRY_DELAY);
+        expect(e.result.textContent).toBe("99 x 104 px, about 40.2 KB before compression: Field-7-dsm.tif\nElevations in US survey feet.");
+    });
+
+    test("the dialog's first line describes the first ticked layer", async () => {
+        const {e, layers} = openLayers({layers: ["dsm"]});
+        await flush();
+        expect(e.about.textContent).toBe("The Surface Model: 988 x 1040 px at 5 cm/px, WGS 84 / UTM zone 16N (EPSG:32616).");
+        tick(e.orthoTick);
+        expect(e.about.textContent).toBe("4935 x 5198 px at 1 cm/px, WGS 84 / UTM zone 16N (EPSG:32616).");
+        tick(layers.dsm.box, false);
+        tick(e.orthoTick, false);
+        expect(e.about.textContent).toBe("4935 x 5198 px at 1 cm/px, WGS 84 / UTM zone 16N (EPSG:32616).");
+        tick(layers.dsm.box);
+        expect(e.about.textContent).toBe("The Surface Model: 988 x 1040 px at 5 cm/px, WGS 84 / UTM zone 16N (EPSG:32616).");
+    });
+
+    test("a layer asked for that the task hasn't falls back to the orthophoto", async () => {
+        const {e, layers} = openLayers({layers: ["dtm"]});
+        await flush();
+        expect(layers.dtm).toBeUndefined();
+        expect(e.orthoTick.checked).toBe(true);
     });
 });

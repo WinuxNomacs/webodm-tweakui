@@ -1,4 +1,4 @@
-"""Live check of 2D Map > Advanced Orthophoto Export through its API, against a running WebODM:
+"""Live check of 2D Map > Advanced Map Export through its API, against a running WebODM:
 
     python3 dev/export-check.py BASE USER PASSWORD OUTDIR [PROJECT TASK]
 

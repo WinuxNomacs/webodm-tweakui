@@ -1,4 +1,4 @@
-// 2D Map > Advanced Orthophoto Export: an "Orthophoto (Advanced)" entry in WebODM's Download Assets menu (a task's
+// 2D Map > Advanced Map Export: an "Orthophoto (Advanced)" entry in WebODM's Download Assets menu (a task's
 // row on the Dashboard, a task's popup on the 2D map, the 3D model view), after its Orthophoto item, opens TweakUI's
 // Export dialog: the orthophoto at a chosen size (a resolution, a percent of full size or its longest side), CRS,
 // format and background, made by the plugin's API (export.py) as a job on WebODM's worker and downloaded through
@@ -18,8 +18,12 @@
     "use strict";
 
     // The WebODM elements it relies on, to check against a new WebODM: the Download Assets menu's list
-    // (AssetDownloadButtons.jsx) and its Orthophoto item, whose link names the project and task
-    var SELECTORS = {menu: ".asset-download-buttons .dropdown-menu", orthophoto: 'a[href$="/download/orthophoto.tif"]'};
+    // (AssetDownloadButtons.jsx) and its Orthophoto item, whose link names the project and task (its Surface Model
+    // and Terrain Model items, a task with them has)
+    var SELECTORS = {menu: ".asset-download-buttons .dropdown-menu", orthophoto: 'a[href$="/download/orthophoto.tif"]',
+        dsm: 'a[href$="/download/dsm.tif"]'};
+    // The menu items each entry follows (the Terrain Model's isn't in SELECTORS: many tasks have none)
+    var ITEMS = {orthophoto: SELECTORS.orthophoto, dsm: SELECTORS.dsm, dtm: 'a[href$="/download/dtm.tif"]'};
     var NAME = "ortho_export";
     var el = ui.el;
 
@@ -29,7 +33,10 @@
     // How often a job is checked, how many failed checks in a row end the wait, the dry run's pause after a change
     var POLL = 2000, RETRIES = 10, DRY_DELAY = 300;
     var PRESETS = [1, 2, 4, 8, 16];
-    var IDS = /\/api\/projects\/([^/]+)\/tasks\/([^/]+)\/download\/orthophoto\.tif$/;
+    var IDS = /\/api\/projects\/([^/]+)\/tasks\/([^/]+)\/download\/(?:orthophoto|dsm|dtm)\.tif$/;
+    // Each entry: after which item, its label, the layer the dialog starts with ticked
+    var ENTRIES = [{layer: "orthophoto", label: LABEL}, {layer: "dsm", label: "Surface Model (Advanced)"},
+        {layer: "dtm", label: "Terrain Model (Advanced)"}];
 
     var FORMATS = [
         {id: "gtiff-raw", label: "GeoTIFF (Raw)", hint: "Every band at its original values, for GIS (QGIS, ArcGIS, Global Mapper)."},
@@ -39,12 +46,35 @@
         {id: "kmz", label: "KMZ", hint: "For Google Earth. Always in latitude and longitude, whatever the CRS."}
     ];
     var BACKGROUND_FORMATS = ["gtiff-cad", "png", "kmz"];
+    // The other layers' formats: an elevation model's values (GeoTIFF, ASCII Grid, XYZ points) or painted with its
+    // colour map and hillshade; Plant Health's index values or painted
+    var PAINTED = ["gtiff-cad", "jpg", "png", "kmz"];
+    var ELEVATION_FORMATS = [
+        {id: "gtiff-raw", label: "GeoTIFF (Elevation)", hint: "The elevations (Float32), for GIS and for a Civil 3D surface."},
+        {id: "asc", label: "ESRI ASCII Grid", hint: "A zip: the .asc grid and its .prj, which Civil 3D and most CAD and GIS read as a surface."},
+        {id: "xyz", label: "XYZ Points", hint: "A zip: a text file with an \"x y z\" line for each pixel with an elevation, and its .prj. Large."},
+        {id: "gtiff-cad", label: "GeoTIFF (CAD)", hint: "Painted with the colour map and hillshade, in a plain TIFF for CAD."},
+        {id: "jpg", label: "JPEG + World File", hint: "Painted with the colour map and hillshade; a zip with its world file (.jgw) and .prj."},
+        {id: "png", label: "PNG + World File", hint: "Painted with the colour map and hillshade; a zip with its world file (.pgw) and .prj."},
+        {id: "kmz", label: "KMZ", hint: "Painted with the colour map and hillshade, for Google Earth."}
+    ];
+    var PLANT_FORMATS = [
+        {id: "gtiff-raw", label: "GeoTIFF (Index)", hint: "The formula's values (Float32), for GIS."},
+        {id: "gtiff-cad", label: "GeoTIFF (CAD)", hint: "Painted with the colour map, in a plain TIFF for CAD."},
+        {id: "jpg", label: "JPEG + World File", hint: "Painted with the colour map; a zip with its world file (.jgw) and .prj."},
+        {id: "png", label: "PNG + World File", hint: "Painted with the colour map; a zip with its world file (.pgw) and .prj."},
+        {id: "kmz", label: "KMZ", hint: "Painted with the colour map, for Google Earth."}
+    ];
+    var HILLSHADES = [{id: 0, label: "No Hillshade"}, {id: 6, label: "Normal Hillshade"}, {id: 18, label: "Extruded Hillshade"}];
+    var LAYER_ORDER = ["orthophoto", "dsm", "dtm", "plant"];
+    var LAYER_NAMES = {orthophoto: "Orthophoto", dsm: "Surface Model", dtm: "Terrain Model", plant: "Plant Health"};
+    var Z_UNITS = {m: "metres", ft: "feet", ftUS: "US survey feet"};
     var MODES = [{id: "resolution", label: "Resolution"}, {id: "percent", label: "Percent"},
         {id: "longest", label: "Longest Side"}];
     var CRS_CHOICES = [{id: "task", label: ""}, {id: "4326", label: "Lat/Lon (EPSG:4326)"},
         {id: "3857", label: "Web Mercator (EPSG:3857)"}, {id: "custom", label: "Custom EPSG"}];
     var DEFAULTS = {mode: "resolution", value: "", preset: 4, crs: "task", epsg: "", format: "gtiff-cad",
-        background: "white"};
+        background: "white", layer_formats: {}};
 
     // The menu
 
@@ -54,27 +84,32 @@
         return m ? {project: decodeURIComponent(m[1]), task: decodeURIComponent(m[2])} : null;
     }
 
-    // Adds the entry after each Orthophoto item that hasn't one; open(ids) on a click
+    // Adds the entries after each Orthophoto, Surface Model and Terrain Model item that hasn't one; open(ids, layer)
+    // on a click
     function addEntries(doc, open) {
         var menus = doc.querySelectorAll(SELECTORS.menu);
         for (var i = 0; i < menus.length; i++) {
-            var link = menus[i].querySelector(SELECTORS.orthophoto);
-            var ids = link && idsOf(link.getAttribute("href"));
-            if (!ids || menus[i].querySelector("." + ENTRY)) continue;
-            var li = el(doc, "li", ENTRY), a = el(doc, "a");
-            a.href = "#";
-            var icon = link.querySelector("i");
-            a.appendChild(el(doc, "i", icon ? icon.className : "far fa-image fa-fw"));
-            a.appendChild(doc.createTextNode(" " + LABEL));
-            a.addEventListener("click", ui.guard(NAME, (function (taskIds) {
-                return function (e) {
-                    e.preventDefault();
-                    open(taskIds);
-                };
-            })(ids)));
-            li.appendChild(a);
-            var item = link.closest("li") || link.parentNode;
-            item.parentNode.insertBefore(li, item.nextSibling);
+            for (var j = 0; j < ENTRIES.length; j++) {
+                var entry = ENTRIES[j];
+                var link = menus[i].querySelector(ITEMS[entry.layer]);
+                var ids = link && idsOf(link.getAttribute("href"));
+                if (!ids || menus[i].querySelector("." + ENTRY + '[data-layer="' + entry.layer + '"]')) continue;
+                var li = el(doc, "li", ENTRY), a = el(doc, "a");
+                li.setAttribute("data-layer", entry.layer);
+                a.href = "#";
+                var icon = link.querySelector("i");
+                a.appendChild(el(doc, "i", icon ? icon.className : "far fa-image fa-fw"));
+                a.appendChild(doc.createTextNode(" " + entry.label));
+                a.addEventListener("click", ui.guard(NAME, (function (taskIds, layer) {
+                    return function (e) {
+                        e.preventDefault();
+                        open(taskIds, layer);
+                    };
+                })(ids, entry.layer)));
+                li.appendChild(a);
+                var item = link.closest("li") || link.parentNode;
+                item.parentNode.insertBefore(li, item.nextSibling);
+            }
         }
     }
 
@@ -233,14 +268,17 @@
         function taskApi(id) {
             return base + "/" + encodeURIComponent(id);
         }
-        // One task's export (phase 2's), or a project's for several
+        // One task's export of one layer (phase 2's), or the project's for several tasks or layers
+        function many() {
+            return several() || tickedLayers().length > 1;
+        }
         function endpoint() {
-            return several() ? base : taskApi(ticked()[0]);
+            return many() ? base : taskApi(ticked()[0]);
         }
         function bodyOf(params, extra) {
             var b = Object.assign({}, extra || {}, params);
             if (area) b.area = area;
-            if (several()) b.tasks = ticked();
+            if (many()) b.tasks = ticked();
             return b;
         }
         function nameOf(id) {
@@ -265,7 +303,7 @@
         closeX.type = "button";
         closeX.setAttribute("aria-label", "Close");
         closeX.appendChild(el(doc, "span", null, "×"));
-        var title = el(doc, "h4", "modal-title", "Advanced Orthophoto Export");
+        var title = el(doc, "h4", "modal-title", "Advanced Map Export");
         title.id = "tweakui-export-title";
         var subtitle = el(doc, "div", "tweakui-export-subtitle");
         header.appendChild(closeX);
@@ -381,10 +419,153 @@
         var formatHint = el(doc, "p", "tweakui-export-hint");
         var rgbHint = el(doc, "p", "tweakui-export-hint");
         rgbHint.hidden = true;
+        // With other layers, the row is the Layers: the orthophoto's line, then each other layer's
+        var orthoHead = el(doc, "label", "tweakui-export-layer-head");
+        var orthoTick = el(doc, "input");
+        orthoTick.type = "checkbox";
+        orthoHead.appendChild(orthoTick);
+        orthoHead.appendChild(doc.createTextNode(" Orthophoto"));
+        orthoHead.hidden = true;
+        var layerLines = el(doc, "div", "tweakui-export-layers");
+        formatRow.body.appendChild(orthoHead);
         formatRow.body.appendChild(formatSelect);
         formatRow.body.appendChild(formatHint);
         formatRow.body.appendChild(rgbHint);
+        formatRow.body.appendChild(layerLines);
         form.appendChild(formatRow.row);
+
+        // Each layer's state: ticked, and for the others their format and colours ({color_map, hillshade, formula,
+        // bands, rescale}: the map's layer's when opened from the map, else WebODM's starting colours)
+        var startTicked = (options.layers && options.layers.length ? options.layers : ["orthophoto"]);
+        var layers = {orthophoto: {ticked: startTicked.indexOf("orthophoto") !== -1, box: orthoTick}};
+        orthoTick.checked = layers.orthophoto.ticked;
+
+        function select(className, label, items) {
+            var sel = el(doc, "select", "form-control " + className);
+            sel.setAttribute("aria-label", label);
+            items.forEach(function (item) {
+                var o = el(doc, "option", null, item.label);
+                o.value = String(item.id);
+                sel.appendChild(o);
+            });
+            return sel;
+        }
+
+        // A layer's line, once the tasks are described: its checkbox, format, hint and colours
+        function addLayer(id, info) {
+            var formats = id === "plant" ? PLANT_FORMATS : ELEVATION_FORMATS;
+            var paint = Object.assign({}, info.defaults || {}, (options.paints || {})[id] || {});
+            var saved = (choices.layer_formats || {})[id];
+            var st = layers[id] = {
+                ticked: startTicked.indexOf(id) !== -1, formats: formats, name: info.name,
+                format: formats.some(function (f) { return f.id === saved; }) ? saved : (id === "plant" ? "gtiff-cad" : "gtiff-raw"),
+                color_map: paint.color_map, hillshade: paint.hillshade, formula: paint.formula, bands: paint.bands,
+                rescale: paint.rescale ? String(paint.rescale).split(",").map(parseFloat) : null
+            };
+            st.line = el(doc, "div", "tweakui-export-layer");
+            var head = el(doc, "label", "tweakui-export-layer-head");
+            st.box = el(doc, "input");
+            st.box.type = "checkbox";
+            st.box.checked = st.ticked;
+            head.appendChild(st.box);
+            head.appendChild(doc.createTextNode(" " + info.name));
+            st.line.appendChild(head);
+            st.select = select("tweakui-export-layer-format", info.name + " format", formats);
+            st.line.appendChild(st.select);
+            st.hint = el(doc, "p", "tweakui-export-hint");
+            st.line.appendChild(st.hint);
+            st.colours = el(doc, "div", "tweakui-export-colours");
+            if (id === "plant") {
+                st.formulaSelect = select("tweakui-export-formula", "Formula", (info.formulas || []).map(function (f) {
+                    return {id: f.id, label: f.id};
+                }));
+                st.colours.appendChild(st.formulaSelect);
+            }
+            st.cmapSelect = select("tweakui-export-cmap", "Colour Map", info.color_maps || []);
+            st.colours.appendChild(st.cmapSelect);
+            if (id !== "plant") {
+                st.hillSelect = select("tweakui-export-hillshade", "Hillshade", HILLSHADES);
+                st.colours.appendChild(st.hillSelect);
+            }
+            st.line.appendChild(st.colours);
+            layerLines.appendChild(st.line);
+
+            st.box.addEventListener("change", ui.guard(NAME, function () {
+                st.ticked = st.box.checked;
+                layersChanged();
+            }));
+            st.select.addEventListener("change", ui.guard(NAME, function () {
+                st.format = st.select.value;
+                choices.layer_formats = Object.assign({}, choices.layer_formats || {});
+                choices.layer_formats[id] = st.format;
+                layersChanged();
+            }));
+            st.cmapSelect.addEventListener("change", ui.guard(NAME, function () {
+                st.color_map = st.cmapSelect.value;
+                changed();
+            }));
+            if (st.hillSelect) {
+                st.hillSelect.addEventListener("change", ui.guard(NAME, function () {
+                    st.hillshade = parseFloat(st.hillSelect.value);
+                    changed();
+                }));
+            }
+            if (st.formulaSelect) {
+                st.formulaSelect.addEventListener("change", ui.guard(NAME, function () {
+                    st.formula = st.formulaSelect.value;
+                    st.bands = "auto";
+                    // The new formula's range, asked of WebODM again
+                    st.rescale = null;
+                    st.rescaleAsked = false;
+                    layersChanged();
+                }));
+            }
+        }
+
+        // The ticked layers, in WebODM's map order
+        function tickedLayers() {
+            return LAYER_ORDER.filter(function (id) { return layers[id] && layers[id].ticked; });
+        }
+
+        // A layer's own inputs in a request: its format, and an elevation model's or Plant Health's colours
+        function layerFields(id, rawOnly) {
+            if (id === "orthophoto") return {format: rawOnly ? "gtiff-raw" : choices.format};
+            var st = layers[id], f = {format: rawOnly ? "gtiff-raw" : st.format};
+            if (st.color_map) f.color_map = st.color_map;
+            if (st.rescale) f.rescale = st.rescale;
+            if (id === "plant") {
+                f.formula = st.formula;
+                f.bands = st.bands || "auto";
+            } else if (st.hillshade !== undefined && st.hillshade !== null) {
+                f.hillshade = st.hillshade;
+            }
+            return f;
+        }
+
+        // The request's layers: the orthophoto alone as phase 2's, one other layer by its fields, several as a list
+        function layerParams(rawOnly) {
+            var ids = tickedLayers();
+            if (ids.length === 1 && ids[0] === "orthophoto") return layerFields("orthophoto", rawOnly);
+            if (ids.length === 1) return Object.assign({layer: ids[0]}, layerFields(ids[0], rawOnly));
+            return {layers: ids.map(function (id) { return Object.assign({layer: id}, layerFields(id, rawOnly)); })};
+        }
+
+        // The range WebODM's map starts a painted layer's colours with (its metadata's 2nd to 98th percentile), for
+        // the first ticked task, so an area is painted as the whole layer is
+        function askRescale(id) {
+            var st = layers[id];
+            if (!st || st.rescale || st.rescaleAsked) return;
+            var task = ticked()[0];
+            if (!task) return;
+            st.rescaleAsked = true;
+            var url = "/api/projects/" + encodeURIComponent(ids.project) + "/tasks/" + encodeURIComponent(task) + "/" +
+                (id === "plant" ? "orthophoto/metadata?formula=" + encodeURIComponent(st.formula) + "&bands=" +
+                    encodeURIComponent(st.bands || "auto") : id + "/metadata");
+            request(doc, fetchFn, "GET", url).then(ui.guard(NAME, function (r) {
+                var stats = r.ok && r.data.statistics && r.data.statistics["1"];
+                if (stats && stats.percentiles && stats.percentiles.length === 2) st.rescale = stats.percentiles.slice();
+            }), function () { /* without it the server paints the area's own range */ });
+        }
 
         // Background
         var backgroundRow = row(doc, "Background:");
@@ -428,7 +609,8 @@
 
         // The full size in the chosen CRS, for the ticked tasks (a several-task export's first file)
         function nativeKey() {
-            return (choices.crs === "custom" ? "epsg:" + choices.epsg : choices.crs) + "|" + ticked().join(",");
+            return (choices.crs === "custom" ? "epsg:" + choices.epsg : choices.crs) + "|" + ticked().join(",") + "|" +
+                tickedLayers().join(",");
         }
 
         function nativeNow() {
@@ -466,7 +648,28 @@
             formatSelect.value = choices.format;
             var format = FORMATS.filter(function (f) { return f.id === choices.format; })[0] || FORMATS[0];
             formatHint.textContent = format.hint;
-            backgroundRow.row.hidden = BACKGROUND_FORMATS.indexOf(choices.format) === -1;
+            var others = LAYER_ORDER.filter(function (id) { return id !== "orthophoto" && layers[id]; });
+            orthoHead.hidden = !others.length;
+            formatRow.row.querySelector(".control-label").textContent = others.length ? "Layers:" : "Format:";
+            formatSelect.hidden = formatHint.hidden = !layers.orthophoto.ticked;
+            others.forEach(function (id) {
+                var st = layers[id];
+                st.select.value = st.format;
+                st.select.hidden = st.hint.hidden = !st.ticked;
+                st.hint.textContent = (st.formats.filter(function (f) { return f.id === st.format; })[0] || {}).hint || "";
+                var painted = PAINTED.indexOf(st.format) !== -1;
+                st.colours.hidden = !st.ticked || (!painted && id !== "plant");
+                st.cmapSelect.hidden = !painted;
+                if (st.color_map) st.cmapSelect.value = st.color_map;
+                if (st.hillSelect) {
+                    st.hillSelect.hidden = !painted;
+                    st.hillSelect.value = String(st.hillshade === undefined || st.hillshade === null ? 6 : st.hillshade);
+                }
+                if (st.formulaSelect && st.formula) st.formulaSelect.value = st.formula;
+            });
+            backgroundRow.row.hidden = !tickedLayers().some(function (id) {
+                return BACKGROUND_FORMATS.indexOf(id === "orthophoto" ? choices.format : layers[id].format) !== -1;
+            });
             backgrounds[choices.background === "transparent" ? "transparent" : "white"].checked = true;
         }
 
@@ -480,7 +683,7 @@
         function params() {
             var p = sizeParams(choices, nativeNow());
             if (p.error) return p;
-            p.params.format = choices.format;
+            Object.assign(p.params, layerParams(false));
             p.params.background = choices.background;
             return p;
         }
@@ -507,7 +710,7 @@
                         return;
                     }
                     setResult(r.data.width + " x " + r.data.height + " px, about " + size(r.data.estimated_bytes) +
-                        " before compression: " + r.data.filename, false);
+                        " before compression: " + r.data.filename + zLine([r.data]), false);
                 }), ui.guard(NAME, function () {
                     if (seq !== drySeq || closed) return;
                     setResult("The size couldn't be checked (no answer from the server).", false);
@@ -517,16 +720,28 @@
 
         // A several-task dry run's lines: each task's size, the zip, the tasks the area misses
         function manyLines(d) {
+            var byLayer = tickedLayers().length > 1;
             var lines = d.parts.map(function (part) {
-                return nameOf(part.task) + ": " + part.width + " x " + part.height + " px";
+                return nameOf(part.task) + (byLayer ? ", " + layerName(part.layer) : "") + ": " + part.width + " x " +
+                    part.height + " px";
             });
-            lines.push("About " + size(d.estimated_bytes) + " before compression: " + d.filename);
+            lines.push("About " + size(d.estimated_bytes) + " before compression: " + d.filename + zLine(d.parts));
             if (d.missed && d.missed.length) {
                 lines.push("Not exported: " + d.missed.map(function (m) {
                     return m.task + " (" + m.reason.charAt(0).toLowerCase() + m.reason.slice(1) + ")";
                 }).join(", "));
             }
             return lines.join("\n");
+        }
+
+        function layerName(id) {
+            return (layers[id] && layers[id].name) || LAYER_NAMES[id] || id;
+        }
+
+        // The unit the elevations are given in, when an elevation model is in the export
+        function zLine(parts) {
+            var unitName = parts.map(function (part) { return part.z_units; }).filter(Boolean)[0];
+            return unitName ? "\nElevations in " + (Z_UNITS[unitName] || unitName) + "." : "";
         }
 
         // The full size in another CRS, or of the area, or of several tasks (a dry run at full size), then the size
@@ -538,6 +753,10 @@
                 setResult("Tick at least one task.", true);
                 return;
             }
+            if (!tickedLayers().length) {
+                setResult("Tick at least one layer.", true);
+                return;
+            }
             var key = nativeKey();
             if (natives[key] || (choices.crs === "custom" && !/^\d+$/.test(choices.epsg))) {
                 dryRun();
@@ -546,7 +765,8 @@
             var p = sizeParams({crs: choices.crs, epsg: choices.epsg, mode: "percent", value: "100"}, null);
             setResult("…", false);
             var seq = ++drySeq;
-            request(doc, fetchFn, "POST", endpoint(), bodyOf(p.params || {}, {dry_run: true, format: "gtiff-raw"}))
+            request(doc, fetchFn, "POST", endpoint(), bodyOf(Object.assign({}, p.params || {}, layerParams(true)),
+                {dry_run: true}))
                 .then(ui.guard(NAME, function (r) {
                     if (closed) return;
                     if (!r.ok) {
@@ -567,7 +787,14 @@
         // Exporting
 
         function exporting(on) {
-            [valueBox, crsSelect, epsgBox, formatSelect].forEach(function (c) { c.disabled = on; });
+            [valueBox, crsSelect, epsgBox, formatSelect, orthoTick].forEach(function (c) { c.disabled = on; });
+            LAYER_ORDER.forEach(function (id) {
+                var st = layers[id];
+                if (!st || id === "orthophoto") return;
+                [st.box, st.select, st.cmapSelect, st.hillSelect, st.formulaSelect].forEach(function (c) {
+                    if (c) c.disabled = on;
+                });
+            });
             tasks.forEach(function (t) { taskBoxes[t.id].box.disabled = on || t.outside || !!(infos[t.id] && infos[t.id].error); });
             Object.keys(modeButtons).forEach(function (m) { modeButtons[m].disabled = on; });
             PRESETS.forEach(function (k) { presetButtons[k].disabled = on; });
@@ -767,6 +994,65 @@
             modal.style.display = "block";
         }
 
+        // A layer ticked or its format changed: its colours' range asked of WebODM when painted, then the size
+        function layersChanged() {
+            LAYER_ORDER.forEach(function (id) {
+                var st = layers[id];
+                if (st && id !== "orthophoto" && st.ticked && PAINTED.indexOf(st.format) !== -1) askRescale(id);
+            });
+            aboutLine();
+            changed();
+        }
+
+        orthoTick.addEventListener("change", ui.guard(NAME, function () {
+            layers.orthophoto.ticked = orthoTick.checked;
+            layersChanged();
+        }));
+
+        // The dialog's first line: the first ticked layer (the orthophoto when ticked) of the first ticked task
+        // that has it: its size, resolution and CRS
+        function aboutLine() {
+            var ids = ticked(), id = tickedLayers()[0] || "orthophoto", info = null, owner = null, ownerId = null;
+            ids.forEach(function (t) {
+                var described = infos[t];
+                if (owner || !described || described.error) return;
+                var layer = id === "orthophoto" ? described :
+                    (described.layers || []).filter(function (l) { return l.id === id; })[0];
+                if (layer) {
+                    info = layer;
+                    owner = described;
+                    ownerId = t;
+                }
+            });
+            if (!owner) return;
+            var what = id === "orthophoto" ? "orthophoto" : info.name;
+            var du = displayUnit(owner.crs.units, info.resolution);
+            var line = info.width + " x " + info.height + " px at " + round(info.resolution * du.factor, 4) + " " +
+                du.unit + ", " + crsName(owner.crs) + (owner.crop ? ". Cut to the task's crop." : ".");
+            if (ids.length > 1) line = (ownerId === ids[0] ? "The first task's " : nameOf(ownerId) + "'s ") + what + ": " + line;
+            else if (area || id !== "orthophoto") line = "The " + what + ": " + line;
+            about.textContent = (area && options.areaLabel ? options.areaLabel + ". " : "") + line;
+        }
+
+        // The layers the listed tasks have, each a line (the first task with it gives its name, colours, formulas)
+        function buildLayers() {
+            LAYER_ORDER.forEach(function (id) {
+                if (id === "orthophoto" || layers[id]) return;
+                var info = null;
+                tasks.forEach(function (t) {
+                    var described = infos[t.id];
+                    if (info || !described || described.error || !described.layers) return;
+                    info = described.layers.filter(function (l) { return l.id === id; })[0] || null;
+                });
+                if (info) addLayer(id, info);
+            });
+            // A layer asked for that no task has: the orthophoto instead
+            if (!tickedLayers().length) {
+                layers.orthophoto.ticked = true;
+                orthoTick.checked = true;
+            }
+        }
+
         // The ticked tasks' orthophoto: the dialog's line, the CRS choice, the formats they all can take
         function tasksChanged() {
             var ids = ticked(), first = infos[ids[0]];
@@ -774,14 +1060,10 @@
             if (first && !first.error) {
                 CRS_CHOICES[0].label = (ids.length > 1 ? "The first task's: " : "The task's: ") + crsName(first.crs);
                 crsSelect.options[0].textContent = CRS_CHOICES[0].label;
-                var du = displayUnit(first.crs.units, first.resolution);
-                var line = first.width + " x " + first.height + " px at " + round(first.resolution * du.factor, 4) + " " +
-                    du.unit + ", " + crsName(first.crs) + (first.crop ? ". Cut to the task's crop." : ".");
-                if (ids.length > 1) line = "The first task's orthophoto: " + line;
-                else if (area) line = "The orthophoto: " + line;
-                about.textContent = (area && options.areaLabel ? options.areaLabel + ". " : "") + line;
-                if (!area && ids.length === 1 && !natives["task|" + ids[0]]) {
-                    natives["task|" + ids[0]] = {resolution: first.resolution, width: first.width, height: first.height,
+                aboutLine();
+                var seed = "task|" + ids[0] + "|orthophoto";
+                if (!area && ids.length === 1 && tickedLayers().join() === "orthophoto" && !natives[seed]) {
+                    natives[seed] = {resolution: first.resolution, width: first.width, height: first.height,
                         units: first.crs.units};
                 }
             }
@@ -831,6 +1113,11 @@
                 return;
             }
             form.hidden = false;
+            buildLayers();
+            LAYER_ORDER.forEach(function (id) {
+                var st = layers[id];
+                if (st && id !== "orthophoto" && st.ticked && PAINTED.indexOf(st.format) !== -1) askRescale(id);
+            });
             tasksChanged();
         }));
         render();
@@ -841,12 +1128,13 @@
                 cancelButton: cancelButton, closeX: closeX, keepButton: keepButton, stopButton: stopButton, ask: ask,
                 actions: actions, modeButtons: modeButtons, presetButtons: presetButtons, backgrounds: backgrounds,
                 backgroundRow: backgroundRow.row, subtitle: subtitle, unit: unit, taskBoxes: taskBoxes,
-                tasksRow: tasksRow.row, rgbHint: rgbHint}};
+                tasksRow: tasksRow.row, rgbHint: rgbHint, orthoTick: orthoTick, orthoHead: orthoHead,
+                formatRow: formatRow.row}, layers: layers};
     }
 
     function start(doc, win) {
         if (!ui.settingsOf(win).ortho_export) return;
-        var open = function (ids) { openDialog(doc, win, ids); };
+        var open = function (ids, layer) { openDialog(doc, win, ids, {}, {layers: [layer || "orthophoto"]}); };
         addEntries(doc, open);
         if (!win.MutationObserver) return;
         // WebODM renders the menu with a task's row, the map's popup and the 3D view, and again on changes: the

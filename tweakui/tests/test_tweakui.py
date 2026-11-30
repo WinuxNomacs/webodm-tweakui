@@ -2439,7 +2439,7 @@ class TestAccess(TweakUITestCase):
 
 
 class ExportTestCase(TweakUITestCase):
-    """2D Map > Advanced Orthophoto Export (export.py): a task (Field 7) with WebODM's orthophoto fixture (212 x 212
+    """2D Map > Advanced Map Export (export.py): a task (Field 7) with WebODM's orthophoto fixture (212 x 212
     px of RGBA at about 0.5 m, EPSG:32615), the setting on, and the helpers of the export tests"""
 
     def setUp(self):
@@ -2551,7 +2551,7 @@ class ExportTestCase(TweakUITestCase):
 
 
 class TestOrthophotoExport(ExportTestCase):
-    """Advanced Orthophoto Export of one task: the API's checks and figures, and the job (export.make) run directly,
+    """Advanced Map Export of one task: the API's checks and figures, and the job (export.make) run directly,
     with its failures made to happen through fake GDAL tools first on PATH"""
 
     # The API
@@ -2561,7 +2561,7 @@ class TestOrthophotoExport(ExportTestCase):
         self.patch({"ortho_export": False})
         res = self.client.get(self.url)
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
-        self.assertIn("Advanced Orthophoto Export is off", res.json()["detail"])
+        self.assertIn("Advanced Map Export is off", res.json()["detail"])
         self.assertEqual(self.post({"dry_run": True}).status_code, status.HTTP_403_FORBIDDEN)
         self.patch({"ortho_export": True})
         other = self.login("testuser2")
@@ -2902,7 +2902,7 @@ class TestOrthophotoExport(ExportTestCase):
 
 
 class TestOrthophotoExportSeveral(ExportTestCase):
-    """Advanced Orthophoto Export, several tasks in one export (export.plan_many, api.ExportManyView): one CRS and
+    """Advanced Map Export, several tasks in one export (export.plan_many, api.ExportManyView): one CRS and
     one pixel grid, the first task's; a task the area misses listed, not exported. Beside WebODM's fixture (Field 7):
     Field 8, the fixture moved 30 m east at 0.3 m; Field 9, the fixture in Web Mercator; Far, 10 km away"""
 

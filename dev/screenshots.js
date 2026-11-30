@@ -312,8 +312,29 @@ const SHOTS = [
         async run(s) {
             await s.openTask();
             await s.page.click(".expanded-panel .asset-download-buttons .dropdown-toggle");
-            await s.page.click(".expanded-panel .tweakui-ortho-export-entry a");
+            await s.page.click('.expanded-panel .tweakui-ortho-export-entry[data-layer="orthophoto"] a');
             await s.page.waitForSelector(".tweakui-export .tweakui-export-result:has-text('px, about')", {timeout: 15000});
+            await s.page.waitForTimeout(600);
+            return ".tweakui-export .modal-dialog";
+        },
+    },
+    {
+        // The Export dialog from the 2D map showing the Surface Model: that layer ticked in the map's colours, painted
+        // as PNG, and the orthophoto ticked too, as JPEG (a dry run). Needs a task with a Surface Model
+        name: "ortho-export-layers", settings: {ortho_export: true},
+        async run(s) {
+            await s.openMap();
+            await s.page.click('.map-type-selector button[title="Surface Model"]');
+            await s.page.waitForTimeout(2500);
+            await s.page.click(".tweakui-ex-button");
+            await s.page.click(".tweakui-ex-whole");
+            await s.page.waitForSelector(".tweakui-export .tweakui-export-layer", {timeout: 15000});
+            await s.page.check(".tweakui-export .tweakui-export-layer-head:has-text('Orthophoto') input");
+            await s.page.selectOption(".tweakui-export select[aria-label=Format]", "jpg");
+            await s.page.selectOption(".tweakui-export select[aria-label='Surface Model format']", "png");
+            await s.page.waitForSelector(".tweakui-export .tweakui-export-result:has-text('Surface Model:')", {timeout: 15000});
+            // A window tall enough for the whole dialog, its size lines too (the next shot sets it back)
+            await s.page.setViewportSize({width: WIDTH, height: 1200});
             await s.page.waitForTimeout(600);
             return ".tweakui-export .modal-dialog";
         },

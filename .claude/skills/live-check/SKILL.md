@@ -38,7 +38,7 @@ screenshots back to look at them, and read the page's console messages.
 - `html.tweakui` is set, `/plugins/tweakui/core.js`, `main.js` and `main.css` load, and the console has no `TweakUI <feature>:` error (a feature's guarded error).
 - The browser console has no new errors.
 
-## Advanced Orthophoto Export's engine (its API and worker job)
+## Advanced Map Export's engine (its API and worker job)
 
 `python3 dev/export-check.py BASE USER PASSWORD OUTDIR [PROJECT TASK]` runs every kind of export through the API on
 WebODM's worker (it turns the account's `ortho_export` on and back as it was) and downloads the files to OUTDIR in
@@ -57,7 +57,7 @@ outside an area, and the zips' world file, `.prj` and boundary files.
 - A failure test that kills nothing (a mutation of `stop()`) leaves its fake tool running in `tw-webapp`: find it by
   its command line under `/proc` and stop it by PID.
 
-## Advanced Orthophoto Export on the 2D map (the Export control)
+## Advanced Map Export on the 2D map (the Export control)
 
 - `node dev/export-map-check.js BASE USER PASSWORD OUTDIR TASK [PROJECT]` drives it at desktop and phone width (a
   finger through CDP touch events) and prints what it saw; look at OUTDIR's screenshots. On 4.0.0: TestRGB's task
@@ -72,6 +72,18 @@ outside an area, and the zips' world file, `.prj` and boundary files.
   (the map check taps the panel's title first). Leaflet keeps a closed popup for its 200 ms fade: a press right after
   closing one lands on it.
 - Afterwards, as for the engine: the project, the uploads and the `tweakui-export-*` folders in both workers.
+
+## Advanced Map Export's layers (Surface Model, Terrain Model, Plant Health)
+
+- `node dev/export-layers-check.js BASE USER PASSWORD OUTDIR TASK PROJECT` opens the task's map on the Surface Model
+  (WebODM's map type button: `?t=dsm` doesn't set it), exports it with the orthophoto in one zip, an area of Plant
+  Health as index values, an ASCII Grid from the Dashboard's Surface Model (Advanced), and opens the dialog at phone
+  width; it prints the dialog's lines, the dry run's request and any failed request. The task needs a Surface Model
+  (TestRGB has one, no Terrain Model). `dev/export-inspect.py` reads every image in the zips, `.asc` and `.xyz` too.
+- 3.3.2: a zip holding `odm_orthophoto/odm_orthophoto.tif` and `odm_dem/dsm.tif` (both from the 4.0.0 task) through
+  `dev/export-import.py`, as above. Its selector check reports `ortho_export.dsm` missing unless a task there has a
+  Surface Model.
+- Afterwards, as for the engine.
 
 ## Before and afterwards
 
