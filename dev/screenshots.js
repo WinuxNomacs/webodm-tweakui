@@ -319,6 +319,24 @@ const SHOTS = [
         },
     },
     {
+        // The 2D map's Export control: its panel open above the button, a rectangle drawn with its handles
+        name: "ortho-export-map", settings: {ortho_export: true},
+        async run(s) {
+            await s.openMap();
+            await s.page.click(".tweakui-ex-button");
+            await s.page.click('.tweakui-ex-panel [data-kind="rectangle"]');
+            const box = await s.page.locator(".leaflet-container").first().boundingBox();
+            const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+            await s.page.mouse.move(cx - 150, cy - 100);
+            await s.page.mouse.down();
+            await s.page.mouse.move(cx + 150, cy + 100, {steps: 8});
+            await s.page.mouse.up();
+            await s.page.mouse.move(box.x + 5, box.y + 5);
+            await s.page.waitForTimeout(800);
+            return "page";
+        },
+    },
+    {
         name: "zoom-override-2d", settings: {zoom_override_2d: false},
         async run(s) {
             const shots = [];

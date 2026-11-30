@@ -31,6 +31,7 @@ const WHERE = {
     movable_controls: {page: "map", within: {titles: "control"}},
     source_frames: {page: "map", pages: {modelView: "model"}},
     ortho_export: {page: "task"},
+    ortho_export_map: {page: "map"},
     pick3d: {page: "model"},
     units_menu: {page: "map"},
 };

@@ -527,7 +527,10 @@ html.tweakui-dragging, html.tweakui-dragging * { user-select: none; }
 .tweakui-export .tweakui-export-presets { display: flex; flex-wrap: wrap; margin-top: 6px; }
 .tweakui-export .tweakui-export-epsg { width: 140px; margin-top: 6px; }
 .tweakui-export .tweakui-export-hint { margin: 4px 0 0; font-size: 90%; opacity: 0.8; }
-.tweakui-export .tweakui-export-result { margin: 4px 0 0; overflow-wrap: anywhere; }
+.tweakui-export .tweakui-export-result { margin: 4px 0 0; overflow-wrap: anywhere; white-space: pre-line; }
+.tweakui-export .tweakui-export-task { margin: 0 0 4px; }
+.tweakui-export .tweakui-export-row .tweakui-export-task:first-child { margin-top: 5px; }
+.tweakui-export .tweakui-export-task-note { font-size: 90%; }
 .tweakui-export .tweakui-export-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .tweakui-export .tweakui-export-ask .btn + .btn { margin-left: 0; }
 .tweakui-export .tweakui-export-question { font-weight: bold; }
@@ -536,4 +539,30 @@ html.tweakui-dragging, html.tweakui-dragging * { user-select: none; }
     .tweakui-export .tweakui-export-modes { display: flex; }
     .tweakui-export .tweakui-export-modes .btn { flex: 1 1 auto; }
     .tweakui-export .tweakui-export-value input, .tweakui-export .tweakui-export-epsg { width: 100%; }
+}
+
+/* Advanced Orthophoto Export on the 2D map (ortho_export_map.js): the Export button among WebODM's action buttons,
+   its panel above them (the theme's colours, as Source Frames' window), and the drawn shape. The shape and its
+   handles are yellow with a white edge, as they must show on any orthophoto, not follow the theme */
+.tweakui-ex-button.active { box-shadow: inset 0 3px 5px rgba(0, 0, 0, 0.25); }
+.tweakui-ex-panel { position: absolute; right: 12px; bottom: 64px; z-index: 2001; width: 330px; max-width: calc(100% - 24px); border-width: 1px; border-style: solid; border-radius: 4px; box-shadow: 0 1px 8px rgba(0, 0, 0, 0.45); }
+.tweakui-ex-panel[hidden], .tweakui-ex-panel [hidden] { display: none !important; }
+.tweakui-ex-head { display: flex; align-items: center; padding: 6px 10px; font-weight: bold; }
+.tweakui-ex-head .tweakui-ex-title { flex: 1; }
+.tweakui-ex-head .close { float: none; color: inherit; text-shadow: none; opacity: 0.7; }
+.tweakui-ex-head .close:hover { color: inherit; opacity: 1; }
+.tweakui-ex-body { padding: 8px 10px 10px; }
+.tweakui-ex-tools { margin-top: 8px; }
+.tweakui-ex-tools .btn { padding-left: 4px; padding-right: 4px; }
+.tweakui-ex-hint, .tweakui-ex-message { margin: 8px 0 0; font-size: 90%; }
+.tweakui-ex-shape { margin: 8px 0 0; font-weight: bold; }
+.tweakui-ex-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.tweakui-ex-drawing, .tweakui-ex-drawing .leaflet-interactive { cursor: crosshair !important; touch-action: none; }
+.leaflet-container path.tweakui-ex-halo { stroke: #fff; stroke-width: 6px; stroke-opacity: 0.9; }
+.leaflet-container path.tweakui-ex-line { stroke: #ffeb3b; stroke-width: 3px; stroke-opacity: 1; fill: #ffeb3b; fill-opacity: 0.15; }
+.leaflet-marker-icon.tweakui-ex-handle { border-radius: 50%; background: #ffeb3b; border: 3px solid #fff; box-shadow: 0 0 3px rgba(0, 0, 0, 0.6); cursor: move; }
+.leaflet-marker-icon.tweakui-ex-middle { border-radius: 3px; }
+@media (max-width: 767px) {
+    .tweakui-ex-panel { left: 12px; right: 12px; width: auto; max-width: none; }
+    .tweakui-ex-panel .btn { min-height: 44px; }
 }

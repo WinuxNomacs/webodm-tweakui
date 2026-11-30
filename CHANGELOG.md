@@ -11,6 +11,13 @@
   name show before downloading; WebODM's server makes the file, with progress, and closing the dialog during an
   export asks first. Off by default.
 
+  On the 2D map, an Export button (bottom right, beside Share) opens a panel to draw an area (a rectangle, a circle or
+  a polygon, then moved and reshaped by its handles) or take the whole orthophoto. The dialog it opens lists the
+  tasks whose orthophoto is on the map (WebODM's on a project's map, Ortho Overlays' on a task's map); several
+  ticked are exported together in one zip, in one CRS and on one pixel grid, so their files overlay pixel for pixel.
+  An area's zip holds its boundary as DXF and GeoJSON. Advanced Orthophoto Export is now the first setting of the
+  2D Map settings.
+
 ## 1.1.0 (2026-11-12)
 
 Runs on WebODM 3.3.2 and later (tested on 3.3.2 and 4.0.0). Settings renamed in this release keep what you had

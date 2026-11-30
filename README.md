@@ -29,15 +29,16 @@ Every feature is off until you turn it on, except the theme menu.
   one of 11 presets (Catppuccin, Solarized, Dracula, Nord, Gruvbox, One Dark), your own themes copied from any theme
   with a live preview (imported and exported as JSON) or themes an administrator publishes to every user; a sample of
   WebODM's controls in the current theme, and a theme menu in the header.
-- [**2D Map**](https://winuxnomacs.github.io/webodm-tweakui/map-2d): panels you can drag anywhere within the map
-  (Movable Panels), the project's other tasks' orthophotos over the task's own or side by side with it, with a
+- [**2D Map**](https://winuxnomacs.github.io/webodm-tweakui/map-2d): orthophoto exports for CAD and GIS, of the
+  whole orthophoto or an area drawn on the map, one task or several together on one pixel grid: smaller, in another
+  CRS, as a GeoTIFF for CAD or a JPEG or PNG with its world file (Advanced Orthophoto Export); panels you can drag
+  anywhere within the map (Movable Panels), the project's other tasks' orthophotos over the task's own or side by side with it, with a
   divider to drag, horizontal or vertical, on the side you choose (Ortho Overlays), the task's photos that show a clicked spot (Source Frames), 3 more zoom steps and the wheel's zoom
   sensitivity, also set from a button on the map (Deeper Zoom, Zoom Sensitivity), a search box for an address
   or coordinates (Map Search), and a faster map: tiles kept on the server once drawn and reused by the browser (Tile
   Cache), tiles loaded beyond the view's edges and kept after they leave it (Preload Tile Panning, Keep
   More Tiles), a quicker fade-in (Fade-in Speed), and fewer tile requests while zooming, for a slow connection
-  (Fewer Tile Requests); and orthophoto exports for CAD and GIS: smaller, in another CRS, as a GeoTIFF for CAD or a
-  JPEG or PNG with its world file (Advanced Orthophoto Export).
+  (Fewer Tile Requests).
 - [**3D Map**](https://winuxnomacs.github.io/webodm-tweakui/map-3d): Source Frames on the model, and a mouse wheel
   that zooms toward what is under the pointer (Zoom to Pointer), as far a notch as you choose (Zoom Sensitivity).
 - [**Storage**](https://winuxnomacs.github.io/webodm-tweakui/storage): how much of your quota each project and task

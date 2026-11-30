@@ -4,15 +4,11 @@
 
 **Up next**
 - **Advanced Orthophoto Export on WebODM's Windows app** — a check, when the user runs the app: upgrade TweakUI from
-  a new zip (`release-check` skill), the user restarts WebODM (phases 1 and 2 add Python), then export each format
-  from the dialog: whether a plugin's worker job finds the GDAL tools there (`gdalwarp`, `gdal_translate`,
+  a new zip (`release-check` skill), the user restarts WebODM (phases 1 to 3 add Python), then export each format
+  from the dialog, and an area of two tasks from the map's Export control: whether a plugin's worker job finds the GDAL tools there (`gdalwarp`, `gdal_translate`,
   `ogr2ogr` on `PATH`). The app wasn't running when phase 2 was built (2026-11-30).
 
 **Then**
-- **Advanced Orthophoto Export, phase 3: the 2D map's Export control** (planned 2026-11-30) — a control on the 2D
-  map: draw a rectangle, circle or polygon, or take the whole orthophoto, and export it through the same dialog;
-  several overlapping tasks exported together on one pixel grid. With it, the Export settings group moves to the top
-  of the 2D Map settings (the user, 2026-11-30). See "Phase 3: the 2D map's Export control".
 - **Advanced Orthophoto Export, phase 4: more layers** — the DSM, DTM and Plant Health in the dialog and the map
   control.
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -34,6 +30,14 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **Advanced Orthophoto Export, phase 3: the 2D map's Export control** (2026-11-30) — branch `ortho-export-map`:
+  `tweakui/public/ortho_export_map.js` (the button, panel, drawing and handles), `ortho_export.js`'s dialog with an
+  area and a Tasks list, `export.py`'s `plan_many`, `make`'s parts and `api.ExportManyView`
+  (`POST export/<project>`), `other_tasks.js` marking its layers, the Export group first in `features.py`; tests
+  `__tests__/ortho_export_map.test.js` (29), `__tests__/ortho_export.test.js` (33), `TestOrthophotoExportSeveral`
+  (7); screenshot `ortho-export-map`, the docs section moved to the top of `docs/map-2d.md`; live checks
+  `dev/export-map-check.js`, `dev/export-several-check.js`, `dev/export-import.py`. Also fixed phase 2's menu entry
+  showing with the setting off.
 - **Advanced Orthophoto Export, phase 2: the Export dialog from Download Assets** (2026-11-30) — branch
   `ortho-export-dialog`: `tweakui/public/ortho_export.js` (the menu entry and the dialog), its layout in
   `main.css`, the setting's label and text in `features.py` (2D Map > Export), `export.py`'s `deadline` and `name`;
@@ -1353,7 +1357,7 @@ section; `selector-check`'s `WHERE` for `ortho_export`.
    when it can't): the size way and value, the CRS choice and custom EPSG, the format, the background. The first
    time: GeoTIFF (CAD), Resolution at 4x, the task's CRS, white.
 
-### Phase 3: the 2D map's Export control (planned 2026-11-30, decided)
+### Phase 3: the 2D map's Export control (planned 2026-11-30, decided) — done
 
 Branch `ortho-export-map`. A control on the 2D map draws an area (rectangle, circle, polygon) or takes the whole
 orthophoto, and opens phase 2's Export dialog for it; the dialog can export several overlapping tasks together, on one
@@ -1436,6 +1440,22 @@ any WebODM selector it needs.
    1.3.1 drags with a mouse or a finger).
 4. A several-task export is in one CRS and on one pixel grid (the first task's), so its files overlay pixel for
    pixel.
+
+**Built** (2026-11-30), with what changed from the plan and what the build found:
+- **Phase 2's entry ignored its setting**: `ortho_export.js` never checked `ortho_export`, so the Download Assets entry
+  showed for every user (the default is off) and its dialog met the API's 403. Fixed first, with a test.
+- The dialog describes every listed task first (name, resolution, bands); a task that can't be read is unticked with
+  its reason, and the list stays for another. A ticked task without RGB keeps the formats to GeoTIFF (Raw), naming it.
+  "Longest Side" with several tasks is the first file's.
+- A project's map lists what WebODM puts on it: WebODM itself leaves one of two near-identical overlapping tasks
+  unticked in its Layers panel, so that one isn't listed (as decided: only what is on the map).
+- Found live, each fixed with a test where Jest can show it: a rectangle's corner dragged in several steps collapsed
+  (the corners were renumbered after the first step); the panel used Leaflet's `disableClickPropagation` outside the
+  map, which made the map skip its next click (WebODM's popup didn't open after using the panel); Leaflet stops
+  presses from leaving a popup, so drawing listens in the capture phase and starting to draw closes an open popup.
+- Live (2026-11-30): 4.0.0 (TestRGB's map, project 1's map with TestThermal and TestRGB, a two-task zip downloaded)
+  and 3.3.2 (two imported tasks, the second through Ortho Overlays, a PNG zip): every shape, handles, phone width with
+  touch, no console errors but livereload; each zip's files on the same grid (GDAL geotransforms equal).
 
 
 
