@@ -188,6 +188,7 @@ describe("the dialog", () => {
         expect(e.valueBox.value).toBe("4");
         expect(e.unit.textContent).toBe("cm/px");
         expect(e.presetButtons[4].classList.contains("active")).toBe(true);
+        expect([1, 2, 4, 8, 16].map(k => e.presetButtons[k].textContent)).toEqual(["Full", "\u22122x", "\u22124x", "\u22128x", "\u221216x"]);
         expect(e.backgroundRow.hidden).toBe(false);
         expect(s.calls.filter(x => x.body && x.body.dry_run).length).toBe(0);
         await c.run(ox.DRY_DELAY);
