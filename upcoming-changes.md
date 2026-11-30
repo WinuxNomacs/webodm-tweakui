@@ -3,10 +3,7 @@
 ## Phases (current and upcoming)
 
 **Up next**
-- **Release 1.2.0** (asked in chat, 2026-11-30, decided) — the user: version 1.2.0; `"experimental": true` stays
-  ("experimenting with new features such as this is experimental by its very nature"). Steps: the release review of
-  what changed since 1.1.0 (see "Release review 1.2.0"), fixes on their own branches, then `release/1.2.0`, the
-  `release-check` skill, the upgrade rehearsal from 1.1.0, and the Windows app.
+- Nothing planned: the user pushes `main` and tags `v1.2.0` (see Done, "Release 1.2.0").
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -28,6 +25,17 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **Release 1.2.0** (2026-11-30; the user: version 1.2.0, still experimental) — branch `release/1.2.0`: manifest
+  1.2.0, CHANGELOG `1.2.0 (2026-11-30)`, README's update steps. `dist/tweakui-1.2.0.zip`, sha256
+  `4e7ed2fd3efb7f72c40b4978ab00727625715eacdc77932370ef1d0bd972643c`. Before it, the release review (see "Release
+  review 1.2.0", merged from `release-review-1.2`). Checks: Django 230 on 4.1.0 and 3.3.2, WebODM's `test_plugins`
+  (6 on 4.1.0, 5 on 3.3.2), Jest 499, ESLint, Ruff, docs build; the selector check on both stacks, every selector
+  found (3.3.2's Surface Model item on an imported task, then deleted). On 4.1.0 without the mounted folder: the
+  published 1.1.0 (from the GitHub release) installed, state written through its API (a theme of its own chosen and
+  published, settings changed, Storage View withheld), upgraded with the 1.2.0 zip as the directory's Update does and
+  restarted: everything kept, `ortho_export` added off; `dev/sweep.js` (new) clean on every page, desktop and phone;
+  the stack left as found (its data stores restored and compared). WebODM's Windows app (4.1.0) upgraded to 1.2.0:
+  the sweep clean, every export through the API, a Lat/Lon area dry run in 0.19 s, XYZ in degrees with nine decimals.
 - **Advanced Map Export on WebODM's Windows app** (2026-11-30, the check after phases 1 to 4) — branch
   `windows-export-check`. The app is now WebODM 4.1.0, with GDAL 3.13.3 (the stacks: 3.8.4, 3.4.1). Every area
   export failed there: GDAL 3.13's `ogr2ogr` stops on the boundary's `name` field, which DXF can't hold, where older

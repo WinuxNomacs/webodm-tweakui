@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-11-30)
+
+Runs on WebODM 3.3.2 and later (tested on 3.3.2, 4.0.0 and 4.1.0, and on WebODM's Windows app). Updating empties
+Tile Cache's tiles: they are drawn again as maps are viewed.
 
 ### 2D Map
 

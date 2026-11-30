@@ -65,6 +65,9 @@ WebODM 3.3.2 or later (tested on 3.3.2, 4.0.0 and 4.1.0, and on 4.0.0's and 4.1.
 In WebODM, Administration > Plugins: install TweakUI from the plugin directory, or upload the latest release's
 `tweakui-<version>.zip` from this repository's [releases](https://github.com/WinuxNomacs/webodm-tweakui/releases).
 
+To update, click **Update** beside TweakUI in Administration > Plugins, then restart WebODM. Settings and themes are
+kept; Tile Cache's tiles are not ([Updating](https://winuxnomacs.github.io/webodm-tweakui/install#updating)).
+
 ## Outside services
 
 None: the plugin calls no outside service. It keeps each user's settings and themes in the plugin's per-user data
