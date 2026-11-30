@@ -76,13 +76,14 @@ It is committed and public: nothing private, nothing true only on one machine. K
   macOS).
 - The first start runs WebODM's dev setup (npm install, webpack, migrations) for several minutes before the server
   answers. The startup log then shows `Registered [coreplugins.tweakui.plugin]`.
-- **WebODM's native Windows app** (4.0.0), when the user runs it: `node dev/windows-relay.js` makes it
+- **WebODM's native Windows app** (4.1.0), when the user runs it: `node dev/windows-relay.js` makes it
   http://localhost:8007 from WSL (stop the relay by its PID afterwards). It runs in single-user mode (opening `/`
-  logs in as its admin: scripts open `/` first, there is no login form) and desktop mode (no header bar: the Theme
-  and Units menus go in the side menu, `window.TweakUI.desktop`). Python reads files as cp1252 there unless told
+  logs in as its admin: scripts open `/` first and use the login form only where that leaves them logged out) and
+  desktop mode (no header bar: the Theme and Units menus go in the side menu, `window.TweakUI.desktop`). Python reads files as cp1252 there unless told
   `encoding="utf-8"`. TweakUI is installed from the zip; a newer one goes in with `upgrade=1` (the `release-check`
   skill), and the user restarts WebODM for Python and template changes: never restart it yourself. Django tests
-  don't run there; the Docker 4.1.0 stack covers the same Python, Django and Postgres.
+  don't run there; the Docker 4.1.0 stack covers the same Python, Django and Postgres, but not its GDAL tools
+  (3.13 there, 3.8 and 3.4 in the stacks): an export's GDAL commands are checked there too.
 - Host tools: `uv venv --python 3.9 .venv && uv pip install -r requirements-dev.txt` (Django and DRF for the IDE,
   Ruff); `npm install` (Jest, ESLint, Playwright). VSCode: interpreter `.venv`, `ignored/WebODM` on Pylance's
   extra paths (local `.vscode/settings.json`).

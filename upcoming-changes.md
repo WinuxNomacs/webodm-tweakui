@@ -3,10 +3,7 @@
 ## Phases (current and upcoming)
 
 **Up next**
-- **Advanced Orthophoto Export on WebODM's Windows app** — a check, when the user runs the app: upgrade TweakUI from
-  a new zip (`release-check` skill), the user restarts WebODM (phases 1 to 4 add Python), then export each format
-  from the dialog, and an area of two tasks from the map's Export control: whether a plugin's worker job finds the GDAL tools there (`gdalwarp`, `gdal_translate`,
-  `ogr2ogr` on `PATH`), and phase 4's layers (WebODM's `export_raster` for Plant Health and the painted ones). The app wasn't running when phases 2 to 4 were built (2026-11-30).
+- Nothing planned.
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -28,6 +25,17 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **Advanced Map Export on WebODM's Windows app** (2026-11-30, the check after phases 1 to 4) — branch
+  `windows-export-check`. The app is now WebODM 4.1.0, with GDAL 3.13.3 (the stacks: 3.8.4, 3.4.1). Every area
+  export failed there: GDAL 3.13's `ogr2ogr` stops on the boundary's `name` field, which DXF can't hold, where older
+  ones only warned. Fixed in `export.py` (the DXF made from a copy without properties; `boundary.geojson` keeps the
+  name), test `test_the_boundary_dxf_is_written_by_a_gdal_that_refuses_fields_dxf_cant_hold` (a strict fake
+  `ogr2ogr`, seen failing first). Then checked there, upgraded with the zip: every format whole and for an area and
+  a circle, EPSG:3435, cancel (`dev/export-check.py`, inspected with `dev/export-inspect.py`); in the browser the
+  Surface Model (PNG from the map, ASCII Grid from Download Assets), an area drawn on the map (JPEG), Plant Health
+  (GeoTIFF (Index), PNG, KMZ), Administration > TweakUI through 4.1.0's hook in desktop mode, and the Plugins cog.
+  Not checked there: an export of two tasks (each of the app's projects has one task, and the check creates none).
+  The check scripts now open `/` first and log in only when that didn't.
 - **Administration > TweakUI through WebODM 4.1.0's admin menu** (2026-11-30) — branch `admin-menu`: `plugin.py`
   (`admin_menu()`, superusers only, and `settings_button_url()`, the Plugins cog), `main.js` (`adminMenu`: its own
   link after Application only when WebODM hasn't one, and the active link on the page either way); tests
