@@ -1663,6 +1663,13 @@ disk-full and cleanup, UTF-8 writes, the admin hooks, no HTML built from names i
 **Tile Cache and updates** (decided 2026-11-30): an update empties the Tile Cache (WebODM replaces the plugin folder
 it is kept in); the Install page and Tile Cache's docs say so.
 
+*Built* (2026-11-30): `export.py` (`_crop`, `_check_disk` and `DISK_RESERVE`, `without_paths`, the EPSG and type
+checks, the name's leading dash, `make`'s XYZ decimals, zip `check()`, message paths, composite rows), `api.py`
+(the 20-task limit first, the 500's message), `ortho_export.js` (`starting`, the dropped dry run, the loading line);
+tests: 11 in `TestOrthophotoExport`, `TestOrthophotoExportSeveral` and `TestMapExportLayers` (their "release review"
+block), 2 in `ortho_export.test.js`; docs `install.md` (Updating), `map-2d.md`. Live on 4.1.0: a Lat/Lon area dry
+run answers in 0.03 s; `dev/export-layers-check.js` passes (desktop and phone).
+
 ## Release review (asked in chat, 2026-11-12)
 
 The user: "The code is nearing release. Review the project for bugs and potential ui experience breakdowns that can
