@@ -1116,6 +1116,107 @@ orthophoto too, with the same options as the menu.
 CRS and are snapped to one pixel grid and extent so they overlay exactly (in CAD too); the picker also lists the
 tasks shown through Ortho Overlays; a task the area misses is left out with a note in the zip.
 
+### Phase 1: the export engine (planned 2026-11-30)
+
+Branch `ortho-export-engine`. Server side only, no page script yet: the setting, the API, the worker function,
+their tests. The dialog (phase 2) is its first user; until then it is exercised through the API.
+
+**Checked for this plan** (2026-11-30):
+- `app.plugins.views.TaskView` (`get_and_check_task`: WebODM's task permissions, a public task's to anyone) is the
+  same in 3.3.2 and 4.0.0; `FramesView` already uses it. `app.api.tiler.get_raster_path` gives the orthophoto's path
+  (TweakUI imports it already).
+- `run_function_async(func, *args, with_progress=True, with_cancel=True)` is the same in both: the function gets
+  `progress_callback(status, perc)` and `should_cancel()`; its return value is the job's result, so
+  `{'file': path}` is served by `/api/workers/get/<id>?filename=` and progress read by `/api/workers/check/<id>`.
+  `/api/workers/cancel/<id>` marks the job ABORTED (it doesn't stop it: the function must poll `should_cancel`).
+- WebODM deletes anything in `MEDIA_TMP` older than 24 h, hourly (`worker.tasks.cleanup_tmp_directory`), so a
+  result left there is cleaned up.
+- The task's crop: a GEOS polygon (`srid=4326`) in 3.3.2, a GeoJSON dict in 4.0.0.
+- Both pinned images (throwaway, network-less containers): GDAL 3.8.4 (4.0.0) and 3.4.1 (3.3.2), with `gdalwarp`,
+  `gdal_translate`, `ogr2ogr`, and the GTiff, VRT, JPEG, PNG, KMLSUPEROVERLAY, DXF and GeoJSON drivers; rasterio
+  1.5.2 and 1.3.10; no `zip` command (Python's `zipfile` then). A prototype ran the same on both: `gdalwarp -of VRT
+  -tr -r average -cutline area.geojson -crop_to_cutline` then `gdal_translate` to DEFLATE GeoTIFF, JPEG and PNG with
+  `WORLDFILE=YES`, KMZ, and `ogr2ogr -f DXF` of the area; downsampling read the overviews (GDAL's debug output).
+  Found: `WORLDFILE=YES` writes `<name>.wld` for both JPEG and PNG (one overwrote the other: renamed `.jgw` and
+  `.pgw`); an area's edges are not on the pixel grid unless snapped (`-tap`). Progress output, both versions:
+  `0...10...20...` ending `100 - done.` (gdalwarp after a `Processing <file> [1/1] : ` prefix).
+
+**Setting.** `features.py`: "Advanced Orthophoto Export" (`ortho_export`), off, 2D Map category, no scripts yet;
+summary and More written for the settings page now, the docs page in phase 2. Not withheld by superusers (no
+`admin_label`: the user, 2026-11-30). The API refuses (403) a user who hasn't it on; an anonymous viewer of a public
+task has the defaults, so no export. Downscaling averages pixels, full size keeps them (the user, 2026-11-30: no
+choice in the dialog).
+
+**API** (`api.py` views, `export.py` for the rest), `/api/plugins/tweakui/export/<project>/<task>`:
+- `GET`: what the dialog shows: the orthophoto's width and height in pixels, native resolution and the units of
+  its CRS (metres, US survey feet, feet), the CRS (EPSG and name, or WKT), bands (count, type, colour
+  interpretation), whether the RGB formats can take it, whether the task has a crop. 404 without an orthophoto.
+- `POST` with `dry_run`: the same checks as an export, answering the output's width, height, resolution, units and
+  estimated size, without starting anything (a VRT only: for the dialog's live figures).
+- `POST`: starts the export, answering `{celery_task_id, filename}`; or, when nothing changes (whole orthophoto,
+  GeoTIFF Raw, full size, its own CRS, no crop), `{url, filename}` to WebODM's own download, as WebODM does.
+- Inputs: `area` (a GeoJSON Polygon in EPSG:4326, or none for the whole orthophoto; a circle arrives as a polygon),
+  `scale` (1 = full size, more = smaller) or `resolution` (in the output CRS's units; wins over `scale`), `epsg`
+  (none = the task's), `format` (`gtiff-raw`, `gtiff-cad`, `jpg`, `png`, `kmz`), `background` (`white` or
+  `transparent`; JPEG always white).
+- Checks, each a 400 with a sentence the dialog shows: a valid polygon of at most 1,000 points that overlaps the
+  orthophoto (and its crop); scale and resolution in range (no larger than full size); an EPSG code GDAL knows; an
+  RGB format on an orthophoto without red, green and blue 8-bit bands (multispectral, thermal: GeoTIFF Raw only);
+  JPEG above 65,000 px a side; GeoTIFF (CAD) above 4 GB (no BigTIFF); an estimate larger than `MEDIA_TMP`'s free
+  space.
+
+**Worker function** (`export.py`, self-contained: its imports inside, `run_function_async` sends its source), in a
+job folder in `MEDIA_TMP`:
+1. The cutline: the area intersected with the task's crop (either alone if one is missing), with `osgeo.ogr`
+   (in both images; GEOS through Django only in 3.3.2).
+2. `gdalwarp -of VRT`: `-t_srs`, `-tr` (the native resolution, carried into the output CRS, times `scale`), `-tap`
+   (the pixel grid snapped, so exports of one place line up), `-r average` when downscaling or `near` at full size
+   (raw values kept), the cutline with `-crop_to_cutline` for an area. Nothing is read yet.
+3. The image, read through the VRT window by window (rasterio): GeoTIFF Raw keeps every band and its type
+   (DEFLATE, predictor 2 or 3, tiled, `BIGTIFF=IF_SAFER`); the RGB formats take the red, green and blue bands and
+   lay them on white where the alpha is clear, or keep the alpha for transparent; GeoTIFF (CAD) is written so
+   directly (8-bit RGB or RGBA, DEFLATE, stripped, `BIGTIFF=NO`), the others go through a temporary GeoTIFF.
+4. `gdal_translate` to JPEG (quality 90) or PNG with `WORLDFILE=YES` (`.wld` renamed `.jgw` or `.pgw`), or to KMZ
+   (KMLSUPEROVERLAY, which is always in latitude and longitude: the CRS choice does not apply), and a `.prj` (the
+   CRS's WKT, ESRI style) beside JPEG and PNG.
+5. An area's boundary, `ogr2ogr` in the output CRS to `boundary.dxf` and `boundary.geojson`.
+6. The result: JPEG and PNG, and any area export, a zip (image, world file, `.prj`, boundary); a whole GeoTIFF or
+   KMZ alone. `{'file': path}`; the job folder's other files removed.
+   File names: WebODM's (`get_asset_download_filename`, the task's name) with `-area` and the resolution, e.g.
+   `my-task-orthophoto-area-8cm.zip`.
+
+**Failures** (it runs unattended in WebODM's worker):
+- A GDAL tool fails or crashes: its exit code and the last lines of its error output become the job's
+  `{'error': ...}`, which `/api/workers/check/` reports; the job folder is removed (`finally`).
+- A GDAL tool hangs: every run has a deadline (from the output's size, within WebODM's `WORKERS_MAX_TIME_LIMIT`):
+  SIGTERM, then SIGKILL after 10 s, then the error.
+- Cancelled: the function polls `should_cancel()` between windows and while a tool runs; a running tool gets
+  SIGTERM then SIGKILL; the folder is removed; result `{'error': 'Cancelled'}`.
+- Disk full mid-write (`ENOSPC`): an error saying so; the folder removed.
+- The orthophoto removed meanwhile (task deleted or reprocessed): rasterio's or GDAL's error, reported as "The
+  orthophoto is no longer available".
+- The worker restarted mid-job: Celery loses the job and `check` never says ready; phase 2's dialog gives up after
+  a deadline. The half-written folder goes with WebODM's 24-hour cleanup.
+- A progress update fails (result backend down): ignored, the export goes on.
+- Every request is answered: an unexpected error in a view is a 500 with a sentence, logged.
+
+**Tests.**
+- Django (`test_tweakui`, both stacks), on synthetic orthophotos written in `setUp` (RGBA 8-bit with overviews,
+  5-band 16-bit, gray+alpha), a task pointing at them: the GET's figures; `dry_run`'s size and resolution for a
+  scale, a resolution and another EPSG; each input check; the setting off (403), another user's task
+  (404), a public task anonymously (403); the unchanged case answering WebODM's URL.
+- The worker function run directly (not through Celery): each format's output opened back: size, CRS, pixel grid,
+  world file values against the geotransform, the `.prj`, white or transparent outside an area, the boundary
+  files, the zip's contents; with a crop as GEOS (3.3.2) and GeoJSON (4.0.0).
+- Failures made to happen: fake `gdalwarp` and `gdal_translate` first on `PATH` that exit with an error, hang, or
+  are killed; `should_cancel` turning true mid-run; a `MEDIA_TMP` with no room (a full tmpfs or a patched write);
+  the orthophoto removed between the VRT and the read; `progress_callback` raising. Each seen failing first; and a
+  check that no real GDAL ran where a fake was meant.
+- Live: through the API on 4.0.0 and 3.3.2 with a real task: the five formats whole and for an area, opened in
+  QGIS (in a container or the host's), and timed on a large orthophoto at 1x and 8x. The Windows app: the GDAL
+  tools on `PATH` for a plugin's worker job (unknown).
+- Ruff, ESLint, Jest (the features list test), the full Django suite before the merge.
+
 
 
 ## Release review (asked in chat, 2026-11-12)
