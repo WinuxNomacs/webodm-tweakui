@@ -118,7 +118,7 @@ const log = (...a) => console.log(...a);
         const closeBtn = page.locator(".leaflet-popup-close-button");
         if (await closeBtn.count()) await closeBtn.click();
 
-        // Ortho Overlays: tick the first other task, then Whole Orthophoto lists it
+        // Ortho Overlays: tick the first other task, then Whole Map lists it
         const ov = page.locator(".tweakui-other-tasks-button");
         if (await ov.count()) {
             await ov.click();

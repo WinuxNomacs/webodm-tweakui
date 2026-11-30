@@ -85,7 +85,7 @@ type applies to every layer, but never finer than a layer's own. The dialog show
 
 An **Export** button joins the map's buttons at the bottom right (beside Share). It opens a panel:
 
-- **Whole Orthophoto** opens the Export dialog for the whole orthophoto.
+- **Whole Map** opens the Export dialog for the whole of the layers the map shows.
 - **Rectangle**: press and drag. **Circle**: press at the centre and drag out to the radius. **Polygon**: click (or
   tap) each corner, then click the first corner, double-click, press Enter or **Finish** to close it. Backspace
   takes the last corner back. Esc, or the tool's button again, cancels. While you draw, a drag draws instead of

@@ -1562,8 +1562,10 @@ colours, grids); screenshot `ortho-export-layers`; docs; selector check.
 - The map's `?t=dsm` doesn't choose the map type; the live check presses WebODM's map type button.
 - The selector check finds `ortho_export.dsm` only on a stack with a task that has a Surface Model (3.3.2 has none
   unless imported); the Terrain Model's item isn't checked, since many tasks have none.
-- Open: the map panel's **Whole Orthophoto** button and its "No orthophoto is shown on the map." message keep the
-  orthophoto's name though the Surface Model or Plant Health may be what is shown.
+- The map panel's **Whole Orthophoto** button renamed **Whole Map**, and its messages "No layer is shown on the
+  map." and "No layer shown on the map is under the area." (the user, 2026-11-30, branch `rename-whole-map`). Also
+  fixed there: a menu check already due when the page was left still added the Download menu's entries (a flaky
+  Jest test, "isn't added while the setting is off").
 
 
 ## Release review (asked in chat, 2026-11-12)
