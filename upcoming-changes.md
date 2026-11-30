@@ -8,6 +8,10 @@
   from the dialog, and an area of two tasks from the map's Export control: whether a plugin's worker job finds the GDAL tools there (`gdalwarp`, `gdal_translate`,
   `ogr2ogr` on `PATH`), and phase 4's layers (WebODM's `export_raster` for Plant Health and the painted ones). The app wasn't running when phases 2 to 4 were built (2026-11-30).
 
+- **Administration > TweakUI through WebODM 4.1.0's admin menu** (asked in chat, 2026-11-30, decided) —
+  WebODM's `admin_menu()` and `settings_button_url()` on 4.1.0 and later, main.js's link as the fallback before it.
+  See "Administration through WebODM 4.1.0's admin menu".
+
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
 
@@ -1566,6 +1570,48 @@ colours, grids); screenshot `ortho-export-layers`; docs; selector check.
   map." and "No layer shown on the map is under the area." (the user, 2026-11-30, branch `rename-whole-map`). Also
   fixed there: a menu check already due when the page was left still added the Download menu's entries (a flaky
   Jest test, "isn't added while the setting is off").
+
+
+## Administration through WebODM 4.1.0's admin menu (asked in chat, 2026-11-30)
+
+The user: "WebODM 4.1.0 recently released a new method for plugins to register an administration settings page.
+We should implement it and keep the current method as a fallback for pre-4.1.0 versions."
+
+**How it is shown now** (checked in the code): `plugin.py` mounts `/plugins/tweakui/admin/` (403 unless superuser).
+WebODM before 4.1.0 has no hook in Administration, so `main.js` (`adminMenu`) adds a "TweakUI" link right after
+Administration's Theme item for superusers (`settings.js` says who is one), and on that page opens Administration
+with the link active (WebODM's template marks no side-menu link active itself).
+
+**What 4.1.0 adds** (`git diff v4.0.0 v4.1.0`, tag of 2026-11-28, PR #2080 "pluginset"; not yet in WebODM's docs or
+the plugin guidance):
+- `PluginBase.admin_menu()`: a list of `Menu`s shown in Administration after its last item (Application), inside
+  `{% if user.is_staff %}`. `Menu` gains `admin_only=False`: when true, only superusers see it. Before 4.1.0 nothing
+  calls `admin_menu()`, and `Menu(admin_only=...)` is a TypeError.
+- `PluginBase.settings_button_url()`: a cog button beside the plugin's Enable/Disable in Administration > Plugins.
+- Also in 4.1.0, to check TweakUI against: plugin scripts and styles get `?v=<manifest version>`; a language
+  select in the header's user menu (beside TweakUI's header menus); `Menu(admin_only)` for the main menu too; plugin
+  locales. 113 files changed in all; `requirements.txt` unchanged. Image `webodm/webodm_webapp:4.1.0` published
+  2026-11-28.
+
+**Design** (conventional, not asked):
+- `plugin.py`: `admin_menu()` returns `Menu("TweakUI", "/plugins/tweakui/admin/", "fa fa-sliders-h fa-fw",
+  admin_only=True)` (an empty list if `Menu` has no `admin_only`, so it can't break an older WebODM that someone
+  backports half of); `settings_button_url()` returns the page's URL.
+- `main.js`: the fallback adds its link only when WebODM hasn't rendered one (it already looks for a link to the page
+  first); opening Administration with the link active on that page applies to either link.
+- Tests: Django (the menu and URL, on every stack), Jest (no second link when WebODM's is there, the active state
+  on both), live on 4.1.0 (WebODM's link, the cog in Plugins, a staff account that isn't a superuser sees neither the
+  link nor the page) and on 3.3.2 (the fallback). The docs' Administration page says where to find it on each.
+  CLAUDE.md's extension points list the two hooks (4.1.0 and later).
+
+**Decisions** (the user, 2026-11-30):
+1. **Dev stacks: the 4.0.0 stack moves to 4.1.0** (port 8005, `tw-*`, the same Python 3.14 and Django 5.2), and
+   3.3.2 covers the fallback: every change is tested on 3.3.2 and 4.1.0. `ignored/WebODM` checks out `v4.1.0`,
+   `dev/webodm.sh` pins 4.1.0's images, CLAUDE.md and the skills say 4.1.0. The plugin still runs on 4.0.0 (the
+   fallback's code path is 3.3.2's).
+2. **Administration > Plugins' cog opens TweakUI's Administration page.**
+3. **The fallback link goes after Application**, last in Administration, where 4.1.0 puts plugin pages, so it is in
+   the same place on every version.
 
 
 ## Release review (asked in chat, 2026-11-12)
