@@ -15,6 +15,7 @@ import time
 import zipfile
 from unittest import mock
 
+import numpy as np
 from django.contrib.auth.models import User
 from django.db import connection
 from django.test import Client
@@ -2958,7 +2959,7 @@ class TestOrthophotoExportSeveral(ExportTestCase):
     def test_a_task_the_area_misses_is_listed_and_left_out_and_none_inside_is_a_refusal(self):
         p = self.plan_many([self.task, self.far], {"area": self.rectangle(0.2, 0.2, 0.6, 0.6)})
         self.assertEqual([part["task"] for part in p["parts"]], [str(self.task.id)])
-        self.assertEqual(p["missed"], [{"task": "Far", "reason": "The area is outside the orthophoto"}])
+        self.assertEqual(p["missed"], [{"task": "Far", "layer": "orthophoto", "reason": "The area is outside the orthophoto"}])
         res = self.post_many({"tasks": [str(self.far.id)], "area": self.rectangle(0.2, 0.2, 0.6, 0.6), "dry_run": True})
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(res.json()["detail"], "The area is outside every task's orthophoto")
@@ -3021,3 +3022,248 @@ class TestOrthophotoExportSeveral(ExportTestCase):
         p = self.plan_many([self.task, self.second], {"scale": 2})
         self.assertEqual(export.make(p["job"]), {"error": "Field 8: The export failed: gdalwarp failed (exit code 1): ERROR 1: broke"})
         self.assertFalse(os.path.exists(p["job"]["folder"]))
+
+
+class TestMapExportLayers(ExportTestCase):
+    """Advanced Map Export's layers: Field 7's Surface Model (a gradient of elevations on the orthophoto's extent at
+    twice its pixel size, a nodata corner) and Plant Health (VARI on its red, green and blue); WebODM's own raster
+    export paints them"""
+
+    def setUp(self):
+        super().setUp()
+        from osgeo import gdal
+        Task.objects.filter(pk=self.task.pk).update(
+            available_assets=["orthophoto.tif", "dsm.tif"],
+            orthophoto_bands=[{"name": "red", "description": "red"}, {"name": "green", "description": "green"},
+                              {"name": "blue", "description": "blue"}, {"name": "alpha", "description": None}])
+        self.dsm = self.task.assets_path("odm_dem", "dsm.tif")
+        os.makedirs(os.path.dirname(self.dsm), exist_ok=True)
+        size = 106
+        ds = gdal.GetDriverByName("GTiff").Create(self.dsm, size, size, 1, gdal.GDT_Float32)
+        ds.SetGeoTransform((self.gt[0], self.gt[1] * 2, 0, self.gt[3], 0, self.gt[5] * 2))
+        ds.SetProjection(gdal.Open(self.raster).GetProjection())
+        rows, cols = np.mgrid[0:size, 0:size]
+        self.z = (200 + cols * 0.1 + rows * 0.05).astype(np.float32)
+        self.z[:10, :10] = -9999
+        band = ds.GetRasterBand(1)
+        band.SetNoDataValue(-9999)
+        band.WriteArray(self.z)
+        ds = None
+
+    def read(self, path, band=1):
+        from osgeo import gdal
+        ds = gdal.Open(path)
+        self.assertIsNotNone(ds, path)
+        return ds, ds.GetRasterBand(band).ReadAsArray()
+
+    def test_get_lists_the_layers_with_their_formats_and_webodms_starting_colours(self):
+        res = self.client.get(self.url).json()
+        layers = {layer["id"]: layer for layer in res["layers"]}
+        self.assertEqual(list(layers), ["orthophoto", "dsm", "plant"])
+        self.assertEqual(layers["dsm"]["name"], "Surface Model")
+        self.assertAlmostEqual(layers["dsm"]["resolution"], abs(self.gt[1]) * 2)
+        self.assertEqual(layers["dsm"]["formats"], ["gtiff-raw", "asc", "xyz", "gtiff-cad", "jpg", "png", "kmz"])
+        self.assertEqual(layers["dsm"]["defaults"], {"color_map": "viridis", "hillshade": 6})
+        self.assertIn("viridis", [c["id"] for c in layers["dsm"]["color_maps"]])
+        self.assertEqual(layers["plant"]["name"], "Plant Health")
+        self.assertEqual(layers["plant"]["defaults"], {"formula": "VARI", "bands": "auto", "color_map": "rdylgn"})
+        ids = [f["id"] for f in layers["plant"]["formulas"]]
+        self.assertIn("VARI", ids)
+        self.assertNotIn("NDVI", ids)
+        # Only the colour maps WebODM's export can paint with
+        self.assertNotIn("discrete_ndvi", [c["id"] for c in layers["plant"]["color_maps"]])
+
+    def test_a_thermal_task_names_plant_health_thermal_and_starts_in_celsius(self):
+        Task.objects.filter(pk=self.task.pk).update(orthophoto_bands=[{"name": "gray", "description": "lwir"},
+                                                                      {"name": "alpha", "description": None}])
+        task = Task.objects.get(pk=self.task.pk)
+        self.assertTrue(export.thermal(task))
+        self.assertEqual(export.default_paint(task, "plant"), {"formula": "Celsius", "bands": "L", "color_map": "magma"})
+
+    def test_the_whole_surface_model_unchanged_is_webodms_own_download(self):
+        res = self.post({"layer": "dsm", "format": "gtiff-raw"})
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content[:300])
+        self.assertEqual(res.json()["url"], "/api/projects/%s/tasks/%s/download/dsm.tif" % (self.project.id, self.task.id))
+        self.assertEqual(res.json()["filename"], "Field-7-dsm.tif")
+
+    def test_an_areas_elevations_keep_their_values_nodata_and_unit(self):
+        p, result = self.make({"layer": "dsm", "format": "gtiff-raw", "area": self.rectangle(0, 0, 0.5, 0.5)})
+        self.assertEqual(p["filename"], "Field-7-dsm-area.zip")
+        files = self.unzip(result)
+        ds, out = self.read(files["Field-7-dsm-area.tif"])
+        band = ds.GetRasterBand(1)
+        self.assertEqual(band.DataType, 6)  # Float32
+        self.assertEqual(band.GetNoDataValue(), -9999)
+        self.assertEqual(band.GetUnitType(), "metre")
+        gt = ds.GetGeoTransform()
+        # Full size on the Surface Model's own grid: each pixel is the source's
+        col0 = round((gt[0] - self.gt[0]) / (self.gt[1] * 2))
+        row0 = round((gt[3] - self.gt[3]) / (self.gt[5] * 2))
+        source = self.z[row0:row0 + out.shape[0], col0:col0 + out.shape[1]]
+        inside = (out != -9999) & (source != -9999)
+        self.assertGreater(inside.sum(), 100)
+        self.assertTrue(np.allclose(out[inside], source[inside]))
+        # The nodata corner stays nodata
+        self.assertEqual(out[0, 0], -9999)
+        self.assertIn("boundary.dxf", files)
+
+    def test_in_a_crs_in_feet_the_elevations_are_in_feet(self):
+        p, result = self.make({"layer": "dsm", "format": "gtiff-raw", "epsg": 2232, "scale": 2})
+        self.assertEqual(p["z_units"], "ftUS")
+        ds, out = self.read(result["file"])
+        self.assertEqual(ds.GetRasterBand(1).GetUnitType(), "US survey foot")
+        valid = out[out != -9999]
+        source = self.z[self.z != -9999]
+        self.assertAlmostEqual(float(np.median(valid)) / float(np.median(source)), 3937 / 1200.0, places=2)
+
+    def test_an_ascii_grid_is_zipped_with_its_prj_and_holds_the_elevations(self):
+        p, result = self.make({"layer": "dsm", "format": "asc", "scale": 2})
+        self.assertEqual(p["filename"], "Field-7-dsm-%s.zip" % export.resolution_label(p["resolution"], "m"))
+        files = self.unzip(result)
+        name = p["filename"][:-4]
+        self.assertIn(name + ".prj", files)
+        with open(files[name + ".asc"]) as f:
+            header = dict(next(f).split() for _ in range(6))
+        self.assertEqual(int(header["ncols"]), 53)
+        self.assertAlmostEqual(float(header["cellsize"]), abs(self.gt[1]) * 4, places=6)
+        self.assertEqual(float(header["NODATA_value"]), -9999)
+
+    def test_xyz_points_are_one_line_per_pixel_with_a_value_at_its_centre(self):
+        p, result = self.make({"layer": "dsm", "format": "xyz"})
+        files = self.unzip(result)
+        name = p["filename"][:-4]
+        points = np.loadtxt(files[name + ".xyz"])
+        self.assertEqual(len(points), int((self.z != -9999).sum()))
+        # The first line: the first row's first pixel with a value (column 10), at its centre
+        x, y, z = points[0]
+        self.assertAlmostEqual(x, self.gt[0] + (10 + 0.5) * self.gt[1] * 2, places=2)
+        self.assertAlmostEqual(y, self.gt[3] + 0.5 * self.gt[5] * 2, places=2)
+        self.assertAlmostEqual(z, float(self.z[0, 10]), places=3)
+        self.assertIn(name + ".prj", files)
+
+    def test_a_painted_surface_model_is_coloured_with_the_hillshade_and_white_outside(self):
+        def colours(hillshade):
+            _p, result = self.make({"layer": "dsm", "format": "gtiff-cad", "hillshade": hillshade,
+                                    "rescale": [200, 220], "color_map": "viridis"})
+            ds = gdal_open(result["file"])
+            self.assertEqual(ds.RasterCount, 3)
+            return np.dstack([ds.GetRasterBand(i).ReadAsArray() for i in (1, 2, 3)])
+        flat, shaded = colours(0), colours(18)
+        # The nodata corner is the white background; the rest viridis' colours, not white
+        self.assertEqual(flat[0, 0].tolist(), [255, 255, 255])
+        self.assertNotEqual(flat[50, 50].tolist(), [255, 255, 255])
+        self.assertFalse(np.array_equal(flat[20:, 20:], shaded[20:, 20:]))
+
+    def test_plant_healths_raw_values_are_vari_on_the_orthophotos_pixels(self):
+        from osgeo import gdal
+        p, result = self.make({"layer": "plant", "format": "gtiff-raw", "area": self.rectangle(0.2, 0.2, 0.8, 0.8)})
+        self.assertEqual(p["filename"], "Field-7-plant-VARI-area.zip")
+        files = self.unzip(result)
+        ds, out = self.read(files["Field-7-plant-VARI-area.tif"])
+        self.assertEqual(ds.RasterCount, 1)
+        gt = ds.GetGeoTransform()
+        col0, row0 = round((gt[0] - self.gt[0]) / self.gt[1]), round((gt[3] - self.gt[3]) / self.gt[5])
+        src = gdal.Open(self.raster)
+        r, g, b, a = (src.GetRasterBand(i).ReadAsArray(col0, row0, out.shape[1], out.shape[0]).astype(np.float64)
+                      for i in (1, 2, 3, 4))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            vari = (g - r) / (g + r - b)
+        ok = (out != -9999) & (a > 0) & np.isfinite(vari)
+        self.assertGreater(ok.sum(), 100)
+        self.assertTrue(np.allclose(out[ok], vari[ok], atol=1e-4))
+
+    def test_plant_health_as_a_png_is_painted_and_zipped_with_its_world_file(self):
+        p, result = self.make({"layer": "plant", "format": "png", "scale": 2})
+        files = self.unzip(result)
+        name = p["filename"][:-4]
+        self.assertTrue({name + ".png", name + ".pgw", name + ".prj"} <= set(files))
+        self.assertEqual(gdal_open(files[name + ".png"]).RasterCount, 3)
+
+    def test_several_layers_are_one_zip_each_at_its_own_resolution(self):
+        p = export.plan_many(self.project, [Task.objects.get(pk=self.task.pk)], {
+            "scale": 2, "layers": [{"layer": "orthophoto", "format": "gtiff-raw"}, {"layer": "dsm", "format": "gtiff-raw"}]})
+        self.assertEqual(p["filename"], "Field-7-export-%s.zip" % export.resolution_label(abs(self.gt[1]) * 2, "m"))
+        res = {part["layer"]: part["resolution"] for part in p["parts"]}
+        self.assertAlmostEqual(res["orthophoto"], abs(self.gt[1]) * 2)
+        self.assertAlmostEqual(res["dsm"], abs(self.gt[1]) * 4)
+        files = self.unzip(export.make(p["job"]))
+        self.assertEqual(sorted(n for n in files if n.endswith(".tif")),
+                         sorted(part["filename"] for part in p["parts"]))
+
+    def test_with_several_layers_a_resolution_finer_than_a_layers_own_is_its_own(self):
+        p = export.plan_many(self.project, [Task.objects.get(pk=self.task.pk)], {
+            "resolution": abs(self.gt[1]), "layers": [{"layer": "orthophoto"}, {"layer": "dsm"}]})
+        res = {part["layer"]: part["resolution"] for part in p["parts"]}
+        self.assertAlmostEqual(res["dsm"], abs(self.gt[1]) * 2)
+        # Alone, the Surface Model refuses it
+        with self.assertRaises(export.ExportError):
+            export.plan(Task.objects.get(pk=self.task.pk), {"layer": "dsm", "resolution": abs(self.gt[1])})
+
+    def test_a_layer_a_task_lacks_is_listed_and_alone_it_is_a_404(self):
+        p = export.plan_many(self.project, [Task.objects.get(pk=self.task.pk)], {
+            "layers": [{"layer": "orthophoto", "format": "gtiff-cad"}, {"layer": "dtm", "format": "gtiff-raw"}]})
+        self.assertEqual(p["missed"], [{"task": "Field 7", "layer": "dtm", "reason": "This task has no Terrain Model"}])
+        files = self.unzip(export.make(p["job"]))
+        with open(files["not-exported.txt"]) as f:
+            self.assertIn("Field 7: This task has no Terrain Model", f.read())
+        res = self.post({"layer": "dtm", "dry_run": True})
+        self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(res.json()["detail"], "This task has no Terrain Model")
+
+    def test_an_area_with_no_elevations_is_refused_alone_and_listed_among_layers(self):
+        corner = self.rectangle(0.01, 0.01, 0.08, 0.08)
+        res = self.post({"layer": "dsm", "area": corner, "dry_run": True})
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(res.json()["detail"], "The area has no elevations in the Surface Model")
+        p = export.plan_many(self.project, [Task.objects.get(pk=self.task.pk)], {
+            "area": corner, "layers": [{"layer": "orthophoto"}, {"layer": "dsm"}]})
+        self.assertEqual([part["layer"] for part in p["parts"]], ["orthophoto"])
+        self.assertEqual(p["missed"][0]["reason"], "The area has no elevations in the Surface Model")
+
+    def test_xyz_points_above_the_limit_are_refused(self):
+        with mock.patch.object(export, "XYZ_LIMIT", 1000):
+            res = self.post({"layer": "dsm", "format": "xyz", "dry_run": True})
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("too many points for XYZ", res.json()["detail"])
+
+    def test_an_unknown_colour_map_or_a_formula_the_bands_cant_make_is_refused(self):
+        res = self.post({"layer": "dsm", "format": "png", "color_map": "nosuch", "dry_run": True})
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(res.json()["detail"], "Unknown colour map: nosuch")
+        res = self.post({"layer": "plant", "formula": "NDVI", "dry_run": True})
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(res.json()["detail"].startswith("Plant Health:"), res.json())
+        res = self.post({"layer": "orthophoto", "format": "xyz", "dry_run": True})
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_without_webodms_raster_export_a_painted_layer_says_so(self):
+        import app.raster_utils
+        with mock.patch.object(app.raster_utils, "export_raster", None):
+            p, result = self.make({"layer": "dsm", "format": "png"})
+        self.assertTrue(result["error"].startswith("WebODM's raster export isn't available"), result)
+        self.assertFalse(os.path.exists(p["job"]["folder"]))
+
+    def test_webodms_raster_export_on_this_webodm_takes_the_options_given(self):
+        # The real one, called as make() calls it: a WebODM release that changes it fails here
+        import inspect
+        from app.raster_utils import export_raster
+        self.assertEqual(list(inspect.signature(export_raster).parameters)[:3], ["input", "output", "progress_callback"])
+
+    def test_a_cancel_while_painting_stops_the_job(self):
+        import app.raster_utils
+        cancelled = [False]
+
+        def fake(input, output, progress_callback=None, **opts):
+            cancelled[0] = True
+            progress_callback("Processing", 10)
+            raise AssertionError("not stopped")
+
+        with mock.patch.object(app.raster_utils, "export_raster", fake):
+            p, result = self.make({"layer": "dsm", "format": "png"}, should_cancel=lambda: cancelled[0])
+        self.assertEqual(result, {"error": "Cancelled"})
+        self.assertFalse(os.path.exists(p["job"]["folder"]))
+
+
+def gdal_open(path):
+    from osgeo import gdal
+    return gdal.Open(path)

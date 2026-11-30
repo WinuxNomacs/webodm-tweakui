@@ -1,6 +1,9 @@
 """
-2D Map > Advanced Orthophoto Export: a task's orthophoto, whole or the area of a polygon, at a chosen resolution, CRS
-and format, made by a job on WebODM's worker (run_function_async) and downloaded through WebODM's /api/workers/.
+2D Map > Advanced Map Export: a task's orthophoto, Surface Model, Terrain Model or Plant Health (the layers), whole or
+the area of a polygon, at a chosen resolution, CRS and format, made by a job on WebODM's worker (run_function_async)
+and downloaded through WebODM's /api/workers/. The coloured formats of the elevation models and Plant Health are
+painted by WebODM's own raster export (app.raster_utils.export_raster: its colour maps, hillshade and formulas), on the
+pixels this module has cut and resampled.
 
 describe(task) is what the Export dialog shows; plan(task, data) checks a request and works out the output (its CRS,
 extent, resolution and size); start(task, plan) starts the job, or answers WebODM's own download when nothing would
@@ -22,9 +25,39 @@ from django.conf import settings as django_settings
 from osgeo import gdal, ogr, osr
 
 # Each format and its file's extension
-FORMATS = {"gtiff-raw": "tif", "gtiff-cad": "tif", "jpg": "jpg", "png": "png", "kmz": "kmz"}
-# The formats that take the orthophoto's red, green and blue (8-bit) and lay them on a background
+FORMATS = {"gtiff-raw": "tif", "gtiff-cad": "tif", "jpg": "jpg", "png": "png", "kmz": "kmz", "asc": "asc", "xyz": "xyz"}
+# The formats that take the orthophoto's red, green and blue (8-bit), or the colours painted from an elevation model
+# or Plant Health, and lay them on a background
 RGB_FORMATS = ("gtiff-cad", "jpg", "png", "kmz")
+# The layers: WebODM's asset each is read from, its name in sentences, its formats. Plant Health is the orthophoto
+# through a formula (WebODM's app/api/formulas.py), as WebODM's map shows it
+LAYERS = {
+    "orthophoto": {"asset": "orthophoto", "what": "orthophoto",
+                   "formats": ["gtiff-raw", "gtiff-cad", "jpg", "png", "kmz"]},
+    "dsm": {"asset": "dsm", "what": "Surface Model", "formats": ["gtiff-raw", "asc", "xyz", "gtiff-cad", "jpg", "png", "kmz"]},
+    "dtm": {"asset": "dtm", "what": "Terrain Model", "formats": ["gtiff-raw", "asc", "xyz", "gtiff-cad", "jpg", "png", "kmz"]},
+    "plant": {"asset": "orthophoto", "what": "Plant Health", "formats": ["gtiff-raw", "gtiff-cad", "jpg", "png", "kmz"]},
+}
+ELEVATION = ("dsm", "dtm")
+# The colour maps WebODM's map offers (app/api/tiler.py's Metadata), those its export can paint with checked at use
+COLOR_MAPS = {
+    "elevation": [("viridis", "Viridis"), ("jet", "Jet"), ("terrain", "Terrain"), ("gist_earth", "Earth"),
+                  ("pastel1", "Pastel")],
+    "plant": [("rdylgn", "RdYlGn"), ("spectral", "Spectral"), ("rdylgn_r", "RdYlGn (Reverse)"),
+              ("spectral_r", "Spectral (Reverse)"), ("rplumbo", "Rplumbo (Better NDVI)"), ("discrete_ndvi", "Contrast NDVI"),
+              ("better_discrete_ndvi", "Custom NDVI Index"), ("viridis", "Viridis"), ("plasma", "Plasma"),
+              ("inferno", "Inferno"), ("magma", "Magma"), ("cividis", "Cividis"), ("jet", "Jet"), ("jet_r", "Jet (Reverse)")],
+}
+# WebODM's hillshades (its Layers panel): None, Normal, Extruded
+HILLSHADES = (0, 6, 18)
+# A nodata value for elevations and indexes, as WebODM's export writes
+NODATA = -9999
+# About how many bytes a pixel takes in each raw format of an elevation model (ASCII Grid: "219.123 "; XYZ points:
+# "410964.786 4661816.030 219.123\n")
+ASC_BYTES, XYZ_BYTES = 9, 32
+# XYZ points at most: about 3 GB of text, written in about 2.5 minutes (measured 2026-11-30 on the dev machine: a
+# million-pixel DSM in 1.5 s, 31 bytes a point, zipped to a seventh)
+XYZ_LIMIT = 100 * 1000 * 1000
 BACKGROUNDS = ("white", "transparent")
 # An area's points at most (a drawn polygon, a circle sent as one)
 MAX_POINTS = 1000
@@ -70,23 +103,129 @@ def _wgs84():
     return _srs(epsg=4326)
 
 
-def raster_path(task):
+def raster_path(task, layer="orthophoto"):
     from app.api.tiler import get_raster_path
-    path = get_raster_path(task, "orthophoto")
+    path = get_raster_path(task, LAYERS[layer]["asset"])
     if not path or not os.path.isfile(path):
-        raise NoOrthophoto("This task has no orthophoto")
+        raise NoOrthophoto("This task has no %s" % LAYERS[layer]["what"])
     return path
 
 
-def _open(task):
-    path = raster_path(task)
+def _open(task, layer="orthophoto"):
+    path = raster_path(task, layer)
+    what = LAYERS[layer]["what"]
     ds = gdal.Open(path)
     if ds is None:
-        raise NoOrthophoto("The orthophoto can't be read")
+        raise NoOrthophoto("The %s can't be read" % what)
     srs = _srs(ds.GetProjection())
     if srs is None or not ds.GetProjection():
-        raise ExportError("The orthophoto is not georeferenced")
+        raise ExportError("The %s is not georeferenced" % what)
     return path, ds, srs
+
+
+def thermal(task):
+    """A thermal task (an orthophoto of one band and alpha): WebODM's map names its Plant Health "Thermal" and paints
+    it with the Celsius formula"""
+    return len(task.orthophoto_bands or []) == 2
+
+
+def default_paint(task, layer):
+    """A layer's colours as WebODM's map starts them (Map.jsx): an elevation model in Viridis with the Normal
+    hillshade; Plant Health NDVI with a near-infrared band, else VARI, in RdYlGn; a thermal task in Celsius, Magma"""
+    if layer in ELEVATION:
+        return {"color_map": "viridis", "hillshade": 6}
+    if layer == "plant":
+        if thermal(task):
+            return {"formula": "Celsius", "bands": "L", "color_map": "magma"}
+        names = [(b.get("name") or "").lower() for b in task.orthophoto_bands or []]
+        nir = all(n in names for n in ("red", "green", "nir"))
+        return {"formula": "NDVI" if nir else "VARI", "bands": "auto", "color_map": "rdylgn"}
+    return {}
+
+
+def _expression(task, formula, bands, band_count):
+    """Plant Health's band math for the orthophoto's bands: (expression, range), as WebODM's export does"""
+    from app.api.formulas import get_auto_bands, lookup_formula
+    try:
+        if bands == "auto":
+            bands, match = get_auto_bands(task.orthophoto_bands or [], formula)
+            if not match:
+                # WebODM would fall back to a band order that misreads the bands (blue as near-infrared)
+                raise ExportError("Plant Health: this orthophoto hasn't the bands %s needs" % formula)
+        expr, hrange = lookup_formula(formula, bands)
+    except (ValueError, KeyError) as e:
+        raise ExportError("Plant Health: %s" % e)
+    used = [int(b) for b in re.findall(r"b(\d+)", expr)]
+    if not used or max(used) > band_count:
+        raise ExportError("Plant Health: the orthophoto hasn't the bands %s needs" % formula)
+    return expr, hrange
+
+
+def _color_map(name):
+    """A colour map WebODM's export can paint with (its rio-tiler's), or ExportError"""
+    from app.raster_utils import InvalidColorMapName, colormap
+    try:
+        colormap.get(name)
+    except (InvalidColorMapName, KeyError, TypeError):
+        raise ExportError("Unknown colour map: %s" % name)
+    return name
+
+
+def _paint(task, data, layer, band_count):
+    """The colours of a painted layer: {color_map, hillshade, rescale, expression}; for Plant Health also its
+    expression (raw too)"""
+    defaults = default_paint(task, layer)
+    paint = {"color_map": None, "hillshade": None, "rescale": None, "expression": None, "formula": None}
+    hrange = None
+    if layer == "plant":
+        formula = data.get("formula") or defaults["formula"]
+        bands = data.get("bands") or (defaults["bands"] if formula == defaults["formula"] else "auto")
+        paint["expression"], hrange = _expression(task, formula, bands, band_count)
+        paint["formula"] = formula
+    paint["color_map"] = _color_map(data.get("color_map") or defaults["color_map"])
+    if layer in ELEVATION:
+        hillshade = _number(data, "hillshade", 0)
+        paint["hillshade"] = defaults["hillshade"] if hillshade is None else hillshade
+    rescale = data.get("rescale")
+    if isinstance(rescale, str):
+        rescale = rescale.split(",")
+    if rescale not in (None, "", []):
+        try:
+            low, high = float(rescale[0]), float(rescale[1])
+        except (TypeError, ValueError, IndexError):
+            raise ExportError("Rescale must be two numbers")
+        if not (math.isfinite(low) and math.isfinite(high)) or low >= high:
+            raise ExportError("Rescale must be two numbers, the first the smaller")
+        paint["rescale"] = [low, high]
+    elif hrange:
+        # Without the map's range, the formula's own (as WebODM's export paints an index from -1 to 1)
+        paint["rescale"] = [float(hrange[0]), float(hrange[1])]
+    return paint
+
+
+def formulas(task, band_count):
+    """The Plant Health formulas WebODM offers for this orthophoto's bands, each found with its bands"""
+    from app.api.formulas import get_algorithm_list
+    found = []
+    for algo in get_algorithm_list(max(band_count - 1, 1)):
+        try:
+            _expression(task, algo["id"], "auto", band_count)
+        except ExportError:
+            continue
+        found.append({"id": algo["id"], "help": str(algo.get("help") or "")})
+    return found
+
+
+def color_maps(kind):
+    """The colour maps a kind of layer offers (elevation, plant), those WebODM's export can paint with"""
+    out = []
+    for key, label in COLOR_MAPS[kind]:
+        try:
+            _color_map(key)
+        except ExportError:
+            continue
+        out.append({"id": key, "label": label})
+    return out
 
 
 def units(srs):
@@ -139,15 +278,31 @@ def _rgb_bands(bands):
 
 
 def describe(task):
-    """GET: the task's name, the orthophoto's size, resolution, CRS and bands, and whether the RGB formats can take
-    it"""
+    """GET: the task's name, the orthophoto's size, resolution, CRS and bands, whether the RGB formats can take it,
+    and its layers (each with its size, formats and colours as WebODM's map starts them)"""
     _path, ds, srs = _open(task)
     gt = ds.GetGeoTransform()
     bands = _bands(ds)
+    layers = [{"id": "orthophoto", "name": "Orthophoto", "width": ds.RasterXSize, "height": ds.RasterYSize,
+               "resolution": abs(gt[1]), "formats": LAYERS["orthophoto"]["formats"]}]
+    for layer, name in (("dsm", "Surface Model"), ("dtm", "Terrain Model")):
+        try:
+            _p, dem, dem_srs = _open(task, layer)
+        except ExportError:
+            continue
+        dgt = dem.GetGeoTransform()
+        layers.append({"id": layer, "name": name, "width": dem.RasterXSize, "height": dem.RasterYSize,
+                       "resolution": abs(dgt[1]), "units": units(dem_srs), "formats": LAYERS[layer]["formats"],
+                       "color_maps": color_maps("elevation"), "defaults": default_paint(task, layer)})
+    found = formulas(task, ds.RasterCount)
+    if found:
+        layers.append({"id": "plant", "name": "Thermal" if thermal(task) else "Plant Health", "width": ds.RasterXSize,
+                       "height": ds.RasterYSize, "resolution": abs(gt[1]), "formats": LAYERS["plant"]["formats"],
+                       "formulas": found, "color_maps": color_maps("plant"), "defaults": default_paint(task, "plant")})
     return {"name": task.name or "", "width": ds.RasterXSize, "height": ds.RasterYSize, "resolution": abs(gt[1]),
             "resolution_y": abs(gt[5]), "crs": _crs(srs),
             "bands": bands, "rgb": _rgb_bands(bands) is not None, "crop": task.crop is not None,
-            "formats": list(FORMATS), "rgb_formats": list(RGB_FORMATS)}
+            "formats": LAYERS["orthophoto"]["formats"], "rgb_formats": list(RGB_FORMATS), "layers": layers}
 
 
 def _crop_json(crop):
@@ -219,6 +374,29 @@ def _footprint(ds):
     return poly
 
 
+def _no_values(ds, geom):
+    """Whether an elevation model has no value at all within a geometry's envelope (in its CRS), read from its
+    overviews (a small read)"""
+    gt = ds.GetGeoTransform()
+    xmin, xmax, ymin, ymax = geom.GetEnvelope()
+    x0 = max(int((xmin - gt[0]) / gt[1]), 0)
+    x1 = min(math.ceil((xmax - gt[0]) / gt[1]), ds.RasterXSize)
+    y0 = max(int((ymax - gt[3]) / gt[5]), 0)
+    y1 = min(math.ceil((ymin - gt[3]) / gt[5]), ds.RasterYSize)
+    if x1 <= x0 or y1 <= y0:
+        return True
+    band = ds.GetRasterBand(1)
+    data = band.ReadAsArray(x0, y0, x1 - x0, y1 - y0, buf_xsize=min(x1 - x0, 256), buf_ysize=min(y1 - y0, 256))
+    if data is None:
+        return False
+    nodata = band.GetNoDataValue()
+    import numpy as np
+    valid = ~np.isnan(data)
+    if nodata is not None:
+        valid &= data != nodata
+    return not valid.any()
+
+
 def _snap(extent, xres, yres, origin=None):
     """An extent widened to whole pixels (xres by yres): on the grid through origin (x, y), else on multiples of the
     resolution"""
@@ -242,10 +420,30 @@ def resolution_label(res, unit):
     return ""
 
 
-def _bytes_per_pixel(ds, fmt, background):
+def _bytes_per_pixel(ds, fmt, background, layer="orthophoto"):
     if fmt in RGB_FORMATS:
         return 4 if background == "transparent" and fmt != "jpg" else 3
+    if fmt == "asc":
+        return ASC_BYTES
+    if fmt == "xyz":
+        return XYZ_BYTES
+    if layer != "orthophoto":
+        # Float32 elevations or index values
+        return 4
     return sum(gdal.GetDataTypeSize(ds.GetRasterBand(i).DataType) // 8 for i in range(1, ds.RasterCount + 1))
+
+
+def _meters_per_unit(srs):
+    """How many metres one of a CRS's linear units is (1 for a geographic CRS: its heights are in metres)"""
+    if srs.IsGeographic():
+        return 1.0
+    return srs.GetLinearUnits() or 1.0
+
+
+def z_units(srs):
+    """The unit an elevation model's values are given in for an output CRS: the CRS's linear unit, metres for a
+    geographic CRS"""
+    return "m" if srs.IsGeographic() else units(srs)
 
 
 def tmp_folder():
@@ -253,17 +451,25 @@ def tmp_folder():
 
 
 def plan(task, data, grid=None):
-    """Checks a request (area, scale or resolution, epsg, format, background) and works out the output: a dict of
-    what the dialog shows (width, height, resolution, units, crs, estimated_bytes, filename), whether nothing would
-    change (unchanged), the output's pixel grid (grid: srs, res, res_y, origin), and the job for make(). With a
-    grid (another task's, in a several-task export), the output is on that grid: its CRS, resolution and origin"""
+    """Checks a request (layer, area, scale or resolution, epsg, format, background, and a painted layer's colours)
+    and works out the output: a dict of what the dialog shows (width, height, resolution, units, crs,
+    estimated_bytes, filename), whether nothing would change (unchanged), the output's pixel grid (grid: srs, res,
+    res_y, origin), and the job for make(). With a grid (another task's, in a several-task export), the output is on
+    that grid: its CRS, resolution and origin. With clamp (several layers), a resolution finer than the layer's own
+    is its own"""
     if not isinstance(data, dict):
         raise ExportError("Expected an object")
-    path, ds, src_srs = _open(task)
+    layer = data.get("layer") or "orthophoto"
+    if layer not in LAYERS:
+        raise ExportError("Unknown layer: %s" % layer)
+    what = LAYERS[layer]["what"]
+    path, ds, src_srs = _open(task, layer)
 
     fmt = data.get("format") or "gtiff-raw"
     if fmt not in FORMATS:
         raise ExportError("Unknown format: %s" % fmt)
+    if fmt not in LAYERS[layer]["formats"]:
+        raise ExportError("The %s can't be exported as %s" % (what, fmt))
     background = data.get("background") or "white"
     if background not in BACKGROUNDS:
         raise ExportError("Background must be white or transparent")
@@ -272,8 +478,10 @@ def plan(task, data, grid=None):
 
     bands = _bands(ds)
     rgb = _rgb_bands(bands)
-    if fmt in RGB_FORMATS and rgb is None:
+    if layer == "orthophoto" and fmt in RGB_FORMATS and rgb is None:
         raise ExportError("This orthophoto has no 8-bit red, green and blue bands: export it as GeoTIFF (Raw)")
+    painted = layer != "orthophoto" and fmt in RGB_FORMATS
+    paint = _paint(task, data, layer, ds.RasterCount) if painted or layer == "plant" else None
 
     epsg = data.get("epsg")
     if grid is not None:
@@ -324,8 +532,10 @@ def plan(task, data, grid=None):
         full_size = abs(res - native) <= native * 0.001 and abs(grid["res_y"] - native_y) <= native_y * 0.001
         res_y = grid["res_y"]
     elif res < native * 0.999:
-        raise ExportError("That is finer than the orthophoto's own %g %s: full size is the most"
-                          % (native, UNITS_NAMES.get(units(dst_srs), units(dst_srs))))
+        if not data.get("clamp"):
+            raise ExportError("That is finer than the %s's own %g %s: full size is the most"
+                              % (what, native, UNITS_NAMES.get(units(dst_srs), units(dst_srs))))
+        res = native
     if grid is None and res > native * MAX_SCALE * 1.001:
         raise ExportError("That is more than %d times smaller than full size" % MAX_SCALE)
     if grid is None:
@@ -334,6 +544,9 @@ def plan(task, data, grid=None):
         res_y = native_y if full_size else res
         if full_size:
             res = native
+        if fmt == "asc" and res_y != res:
+            # An ASCII Grid's cells are square
+            res = res_y = max(res, res_y)
 
     # The cut: the area and the task's crop, where both are
     area = data.get("area")
@@ -357,8 +570,10 @@ def plan(task, data, grid=None):
             raise ExportError("The area can't be carried into the orthophoto's CRS")
         inside = in_src.Intersection(_footprint(ds))
         if inside is None or inside.IsEmpty() or inside.GetArea() <= 0:
-            raise Outside("The area is outside the orthophoto")
+            raise Outside("The area is outside the %s" % what)
         inside.AssignSpatialReference(src_srs)
+        if layer in ELEVATION and _no_values(ds, inside):
+            raise Outside("The area has no elevations in the %s" % what)
         if not same_crs:
             inside.Segmentize(max(native * 10, 1e-9))
             if inside.TransformTo(dst_srs) != 0:
@@ -374,34 +589,58 @@ def plan(task, data, grid=None):
     width = round((te[2] - te[0]) / res)
     height = round((te[3] - te[1]) / res_y)
     unit = units(dst_srs)
-    estimated = width * height * _bytes_per_pixel(ds, fmt, background)
+    estimated = width * height * _bytes_per_pixel(ds, fmt, background, layer)
 
     if fmt == "jpg" and max(width, height) > JPEG_LIMIT:
         raise ExportError("%d x %d px is too large for JPEG (%d px a side at most): choose a lower resolution or "
                           "another format" % (width, height, JPEG_LIMIT))
+    if fmt == "xyz" and width * height > XYZ_LIMIT:
+        raise ExportError("%d x %d px is too many points for XYZ (%d million at most): choose a lower resolution or "
+                          "ASCII Grid" % (width, height, XYZ_LIMIT // 1000000))
     if fmt == "gtiff-cad" and estimated > CAD_LIMIT:
         raise ExportError("That is over 4 GB, too large for a GeoTIFF (CAD): choose a lower resolution or GeoTIFF "
                           "(Raw)")
     folder = tmp_folder()
     os.makedirs(folder, exist_ok=True)
-    # The RGB formats write the image twice on the way (warped, then laid on the background)
-    needed = estimated * (2 if fmt in RGB_FORMATS else 1)
+    # The RGB formats write the image twice on the way (warped, then laid on the background), a painted layer three
+    # times (its values, the colours, laid on the background); Plant Health's raw index is made from the warped bands
+    if painted:
+        needed = estimated * 3
+    elif layer == "plant":
+        needed = estimated + width * height * _bytes_per_pixel(ds, "gtiff-raw", background)
+    elif fmt in ("asc", "xyz"):
+        needed = estimated + width * height * 4
+    else:
+        needed = estimated * (2 if fmt in RGB_FORMATS else 1)
     if needed > shutil.disk_usage(folder).free:
         raise ExportError("The server hasn't the disk space for this export (about %s needed): choose a lower "
                           "resolution or a smaller area" % _size(needed))
 
+    # An elevation model's values in the output CRS's unit (feet in a State Plane zone in feet)
+    z_factor, z_unit = 1.0, None
+    if layer in ELEVATION:
+        z_factor = _meters_per_unit(src_srs) / _meters_per_unit(dst_srs)
+        if abs(z_factor - 1) < 1e-9:
+            z_factor = 1.0
+        z_unit = z_units(dst_srs)
+        if paint is not None and paint["rescale"] and z_factor != 1:
+            paint["rescale"] = [v * z_factor for v in paint["rescale"]]
+
     from app.api.common import get_asset_download_filename
-    name = get_asset_download_filename(task, "orthophoto")
+    asset = layer
+    if layer == "plant":
+        asset = "plant-" + (_slug(paint["formula"]) or "index")
+    name = get_asset_download_filename(task, asset)
     if area_geom is not None:
         name += "-area"
     label = resolution_label(res, unit)
     if label and not full_size:
         name += "-" + label
-    zipped = area_geom is not None or fmt in ("jpg", "png")
+    zipped = area_geom is not None or fmt in ("jpg", "png", "asc", "xyz")
     filename = name + "." + ("zip" if zipped else FORMATS[fmt])
 
     unchanged = (grid is None and area_geom is None and crop_geom is None and fmt == "gtiff-raw" and full_size
-                 and same_crs)
+                 and same_crs and layer != "plant" and z_factor == 1.0)
     deadline = DEADLINE_BASE + width * height // PIXELS_PER_SECOND
     limit = getattr(django_settings, "WORKERS_MAX_TIME_LIMIT", None)
     if limit:
@@ -415,15 +654,17 @@ def plan(task, data, grid=None):
         "cutline": cut.ExportToJson() if cut is not None else None,
         "boundary": area_geom.Intersection(crop_geom).ExportToJson() if area_geom is not None and crop_geom is not None
         else (area_geom.ExportToJson() if area_geom is not None else None),
-        "rgb_bands": rgb if fmt in RGB_FORMATS else None, "predictor": 3 if float_type else 2,
-        "zip": zipped, "deadline": deadline, "task": str(task.id),
+        "rgb_bands": rgb if layer == "orthophoto" and fmt in RGB_FORMATS else None,
+        "predictor": 3 if float_type or layer != "orthophoto" else 2,
+        "zip": zipped, "deadline": deadline, "task": str(task.id), "layer": layer, "what": what, "paint": paint,
+        "z_factor": z_factor, "z_unit": z_unit, "nodata": NODATA,
     }
     crs = _crs(dst_srs)
     out_grid = {"srs": dst_srs.ExportToWkt(), "res": res, "res_y": res_y, "origin": list(origin) if origin else None}
     return {"width": width, "height": height, "resolution": res, "resolution_y": res_y, "units": unit, "crs": crs,
             "full_size": full_size, "estimated_bytes": estimated, "filename": filename, "format": fmt,
             "unchanged": unchanged, "needed": needed, "grid": out_grid, "area": area_geom is not None,
-            "label": label if not full_size else "", "job": job}
+            "label": label if not full_size else "", "layer": layer, "z_units": z_unit, "job": job}
 
 
 def _size(n):
@@ -444,35 +685,79 @@ def _slug(name):
     return re.sub(r"-[-]+", "-", name).strip("-")
 
 
+# The most layers one export takes (each of LAYERS once)
+MAX_LAYERS = len(LAYERS)
+# The inputs a layer of a several-layer request has of its own; the rest (area, size, CRS, background) are shared
+LAYER_KEYS = ("layer", "format", "color_map", "hillshade", "rescale", "formula", "bands")
+
+
+def _layers(data):
+    """A request's layers: its "layers" list ([{layer, format, colours...}]), else the one layer its own fields give"""
+    layers = data.get("layers")
+    if layers in (None, []):
+        return [{k: data.get(k) for k in LAYER_KEYS}]
+    if not isinstance(layers, list) or not all(isinstance(entry, dict) for entry in layers):
+        raise ExportError("layers must be a list of objects")
+    if len(layers) > MAX_LAYERS:
+        raise ExportError("At most %d layers in one export" % MAX_LAYERS)
+    names = [entry.get("layer") or "orthophoto" for entry in layers]
+    if len(set(names)) != len(names):
+        raise ExportError("Each layer once")
+    return [{k: entry.get(k) for k in LAYER_KEYS} for entry in layers]
+
+
 def plan_many(project, tasks, data):
-    """Several tasks of a project in one export, one zip: the first task that the area doesn't miss sets the CRS
-    and pixel grid (its own CRS or the chosen EPSG, its full-size resolution times the scale, or the resolution
-    given, its grid's origin) and every other task is on that grid, so their files overlay pixel for pixel. A task
-    the area misses is left out and listed (missed). A refusal names its task"""
+    """Several tasks of a project, several layers, or both, in one export, one zip. Within a layer, the first task
+    that the area doesn't miss sets the CRS and pixel grid (its own CRS or the chosen EPSG, its full-size resolution
+    times the scale, or the resolution given, its grid's origin) and every other task is on that grid, so a layer's
+    files overlay pixel for pixel; each layer has its own resolution (with several layers, a resolution finer than a
+    layer's own is its own). A task the area misses, or without the layer, is left out and listed (missed). A refusal
+    names its task"""
+    if not isinstance(data, dict):
+        raise ExportError("Expected an object")
     if not tasks:
         raise ExportError("Choose at least one task")
     if len(tasks) > MAX_TASKS:
         raise ExportError("At most %d tasks in one export" % MAX_TASKS)
-    parts, missed, grid = [], [], None
-    for task in tasks:
-        try:
-            p = plan(task, data, grid=grid)
-        except Outside as e:
-            missed.append({"task": task.name or str(task.id), "reason": str(e)})
-            continue
-        except ExportError as e:
-            raise ExportError("%s: %s" % (task.name or task.id, e))
-        if grid is None:
-            grid = p["grid"]
-        parts.append(p)
+    layers = _layers(data)
+    shared = {k: v for k, v in data.items() if k not in LAYER_KEYS and k != "layers"}
+    if len(layers) > 1:
+        shared["clamp"] = True
+    parts, missed = [], []
+    for entry in layers:
+        grid = None
+        what = LAYERS.get(entry.get("layer") or "orthophoto", {}).get("what", "layer")
+        for task in tasks:
+            name = task.name or str(task.id)
+            try:
+                p = plan(task, dict(shared, **entry), grid=grid)
+            except Outside as e:
+                missed.append({"task": name, "layer": entry.get("layer") or "orthophoto", "reason": str(e)})
+                continue
+            except NoOrthophoto as e:
+                if len(layers) == 1 and len(tasks) == 1:
+                    raise
+                missed.append({"task": name, "layer": entry.get("layer") or "orthophoto", "reason": str(e)})
+                continue
+            except ExportError as e:
+                prefix = name if len(layers) == 1 else "%s, %s" % (name, what)
+                raise ExportError("%s: %s" % (prefix, e))
+            if grid is None:
+                grid = p["grid"]
+            parts.append(p)
     if not parts:
-        raise Outside("The area is outside every task's orthophoto")
+        if all(m["reason"].startswith("This task has no") for m in missed):
+            raise NoOrthophoto("None of these tasks has %s" % " or ".join(
+                "a " + LAYERS[e.get("layer") or "orthophoto"]["what"] if e.get("layer") not in (None, "orthophoto")
+                else "an orthophoto" for e in layers))
+        raise Outside("The area is outside every task's %s" % (
+            "orthophoto" if len(layers) == 1 and layers[0].get("layer") in (None, "orthophoto") else "layers"))
     first = parts[0]
     needed = sum(p["needed"] for p in parts)
     if needed > shutil.disk_usage(tmp_folder()).free:
         raise ExportError("The server hasn't the disk space for this export (about %s needed): choose a lower "
                           "resolution or a smaller area" % _size(needed))
-    # Each task's file named after its task (twice the same name: numbered)
+    # Each file named after its task and layer (twice the same name: numbered)
     seen = {}
     for p in parts:
         base = p["job"]["name"]
@@ -480,7 +765,13 @@ def plan_many(project, tasks, data):
         if seen[base] > 1:
             p["job"]["name"] = "%s-%d" % (base, seen[base])
             p["filename"] = p["job"]["name"] + p["filename"][len(base):]
-    name = (_slug(project.name) or "project") + "-orthophoto" + ("-area" if first["area"] else "")
+    only_orthophoto = all((e.get("layer") or "orthophoto") == "orthophoto" for e in layers)
+    if len(tasks) > 1:
+        prefix = _slug(project.name) or "project"
+    else:
+        from app.api.common import get_asset_download_filename
+        prefix = get_asset_download_filename(tasks[0], "").rstrip("-") or "task"
+    name = prefix + ("-orthophoto" if only_orthophoto else "-export") + ("-area" if first["area"] else "")
     if first["label"]:
         name += "-" + first["label"]
     folder = os.path.join(tmp_folder(), "tweakui-export-%s" % uuid.uuid4().hex)
@@ -488,7 +779,8 @@ def plan_many(project, tasks, data):
            "boundary": first["job"]["boundary"], "srs": first["job"]["srs"],
            "missed": ["%s: %s" % (m["task"], m["reason"]) for m in missed],
            "parts": [dict(p["job"], folder=None, zip=False, boundary=None) for p in parts]}
-    return {"parts": [dict(summary(p), task=p["job"]["task"]) for p in parts], "missed": missed, "filename": name + ".zip", "estimated_bytes": sum(p["estimated_bytes"] for p in parts),
+    return {"parts": [dict(summary(p), task=p["job"]["task"]) for p in parts], "missed": missed,
+            "filename": name + ".zip", "estimated_bytes": sum(p["estimated_bytes"] for p in parts),
             "resolution": first["resolution"], "resolution_y": first["resolution_y"], "units": first["units"],
             "crs": first["crs"], "format": first["format"], "job": job}
 
@@ -509,7 +801,7 @@ def start_many(p):
 def summary(p):
     """What the dialog shows of a plan (dry_run)"""
     return {k: p[k] for k in ("width", "height", "resolution", "resolution_y", "units", "crs", "full_size", "estimated_bytes",
-                              "filename", "format", "unchanged")}
+                              "filename", "format", "unchanged", "layer", "z_units")}
 
 
 def start(task, p):
@@ -517,7 +809,8 @@ def start(task, p):
     or, when nothing would change, {url, filename} to WebODM's own download of the orthophoto, as WebODM's export
     does"""
     if p["unchanged"]:
-        return {"url": "/api/projects/%s/tasks/%s/download/orthophoto.tif" % (task.project_id, task.id),
+        return {"url": "/api/projects/%s/tasks/%s/download/%s.tif" % (task.project_id, task.id,
+                                                                     LAYERS[p["layer"]]["asset"]),
                 "filename": p["filename"]}
     from app.plugins.worker import run_function_async
     result = run_function_async(make, p["job"], with_progress=True, with_cancel=True)
@@ -554,6 +847,9 @@ def make(job, progress_callback=None, should_cancel=None):
 
     class ToolFailed(Exception):
         pass
+
+    class Unavailable(Exception):
+        """WebODM's raster export, which paints the elevation models and Plant Health, can't be used"""
 
     folder = job["folder"]
     # A several-task export's parts (each a task's file, in a folder of its own), or the one task's
@@ -636,8 +932,9 @@ def make(job, progress_callback=None, should_cancel=None):
             detail = " ".join(lines[-3:]) or "no message"
             raise ToolFailed("%s failed (exit code %s): %s" % (os.path.basename(args[0]), proc.returncode, detail))
 
-    def composite(warped, target, transparent, cad, start, span):
-        """The warped RGBA laid on white (RGB), or kept RGBA (transparent), window by window"""
+    def composite(warped, target, transparent, cad, start, span, solid=False):
+        """The warped RGBA laid on white (RGB), or kept RGBA (transparent), window by window. solid: the alpha is
+        all or nothing (painted from a mask, which WebODM's JPEG-compressed GeoTIFF blurs at the edges)"""
         with rasterio.open(warped) as src:
             profile = {"driver": "GTiff", "width": src.width, "height": src.height, "count": 4 if transparent else 3,
                        "dtype": "uint8", "crs": src.crs, "transform": src.transform, "compress": "deflate",
@@ -654,6 +951,8 @@ def make(job, progress_callback=None, should_cancel=None):
                     data = src.read(window=window)
                     rgb = data[:3].astype(np.float32)
                     alpha = data[3].astype(np.float32) / 255.0 if src.count > 3 else np.ones(rgb.shape[1:], np.float32)
+                    if solid:
+                        alpha = (alpha >= 0.5).astype(np.float32)
                     if transparent:
                         dst.write(np.concatenate([data[:3], (alpha * 255 + 0.5).astype(np.uint8)[None]]), window=window)
                     else:
@@ -691,7 +990,134 @@ def make(job, progress_callback=None, should_cancel=None):
             common += ["-cutline", "cutline.geojson"]
 
         files = []
-        if fmt == "gtiff-raw":
+        layer = part.get("layer", "orthophoto")
+
+        def finish(rgba, solid, begin):
+            """An RGBA image (warped or painted) as the format asks: laid on the background, then a CAD TIFF, a
+            JPEG or PNG with its world file, or a KMZ"""
+            transparent = part["background"] == "transparent" and fmt != "jpg"
+            cad = fmt == "gtiff-cad"
+            image = name + ".tif" if cad else "image.tif"
+            rest = 100 - begin
+            composite(os.path.join(where, rgba), os.path.join(where, image), transparent, cad,
+                      *at(begin, rest * 0.65), solid=solid)
+            os.remove(os.path.join(where, rgba))
+            if cad:
+                return [image]
+            if fmt in ("jpg", "png"):
+                main = name + "." + fmt
+                options = ["-co", "QUALITY=90"] if fmt == "jpg" else []
+                run(["gdal_translate", "-of", "JPEG" if fmt == "jpg" else "PNG", "-co", "WORLDFILE=YES"] + options
+                    + [image, main], "Writing the %s" % fmt.upper(), *at(begin + rest * 0.65, rest * 0.35), cwd=where)
+                world = name + (".jgw" if fmt == "jpg" else ".pgw")
+                os.replace(os.path.join(where, name + ".wld"), os.path.join(where, world))
+                with open(os.path.join(where, name + ".prj"), "w", encoding="utf-8") as f:
+                    f.write(esri_wkt(part["srs"]))
+                out = [main, world, name + ".prj"]
+                # GDAL's sidecar holds the CRS too: QGIS (GDAL) reads the CRS from it, not from the .prj
+                if os.path.isfile(os.path.join(where, main + ".aux.xml")):
+                    out.append(main + ".aux.xml")
+                return out
+            main = name + ".kmz"
+            run(["gdal_translate", "-of", "KMLSUPEROVERLAY", "-co", "FORMAT=AUTO",
+                 "-co", "NAME=%s" % part["title"], image, main], "Writing the KMZ",
+                *at(begin + rest * 0.65, rest * 0.35), cwd=where)
+            return [main]
+
+        def paint(values, target, begin, span, expression=None, raw=False):
+            """WebODM's own raster export on the cut pixels: an elevation model painted with its colour map and
+            hillshade, or Plant Health's formula (raw: its Float32 values; else painted with its colour map)"""
+            try:
+                from app.raster_utils import export_raster
+            except (ImportError, AttributeError) as e:
+                raise Unavailable("WebODM's raster export isn't available: %s" % e)
+            colours = part["paint"] or {}
+
+            def report(_status, perc):
+                check()
+                progress("Painting", begin + span * min(max(perc, 0), 100) / 100.0)
+
+            opts = {"format": "gtiff" if raw else "gtiff-rgb", "expression": expression,
+                    "asset_type": layer if layer in ("dsm", "dtm") else "orthophoto"}
+            if not raw:
+                opts.update(color_map=colours.get("color_map"), rescale=colours.get("rescale"),
+                            hillshade=colours.get("hillshade") if layer in ("dsm", "dtm") else None)
+            try:
+                export_raster(os.path.join(where, values), os.path.join(where, target), progress_callback=report,
+                              **opts)
+            except (Stop, Unavailable):
+                raise
+            except TypeError as e:
+                raise Unavailable("WebODM's raster export isn't available: %s" % e)
+
+        if layer in ("dsm", "dtm"):
+            # The elevations cut and resampled (nodata kept out of the averaging), in the output CRS's unit. The first
+            # band through a VRT (gdalwarp's -b is GDAL 3.7's, WebODM 3.3.2 has 3.4)
+            run(["gdal_translate", "-of", "VRT", "-b", "1", source, "band.vrt"], "Preparing", *at(0, 1), cwd=where)
+            run(["gdalwarp"] + common + ["-ot", "Float32", "-dstnodata", str(part["nodata"]),
+                                         "-co", "COMPRESS=DEFLATE", "-co", "PREDICTOR=3", "-co", "TILED=YES",
+                                         "-co", "BIGTIFF=IF_SAFER", "band.vrt", "values.tif"],
+                "Exporting", *at(1, 44), cwd=where)
+            values = os.path.join(where, "values.tif")
+            with rasterio.open(values, "r+") as dst:
+                if part["z_factor"] != 1:
+                    for _ji, window in dst.block_windows(1):
+                        check()
+                        data = dst.read(1, window=window)
+                        keep = data != part["nodata"]
+                        data[keep] = data[keep] * part["z_factor"]
+                        dst.write(data, 1, window=window)
+                dst.set_band_unit(1, {"m": "metre", "ft": "foot", "ftUS": "US survey foot"}.get(
+                    part["z_unit"], part["z_unit"] or ""))
+            if fmt == "gtiff-raw":
+                os.replace(values, os.path.join(where, name + ".tif"))
+                files.append(name + ".tif")
+            elif fmt == "asc":
+                run(["gdal_translate", "-of", "AAIGrid", "-co", "DECIMAL_PRECISION=3", "values.tif", name + ".asc"],
+                    "Writing the ASCII Grid", *at(45, 55), cwd=where)
+                with open(os.path.join(where, name + ".prj"), "w", encoding="utf-8") as f:
+                    f.write(esri_wkt(part["srs"]))
+                files += [name + ".asc", name + ".prj"]
+                if os.path.isfile(os.path.join(where, name + ".asc.aux.xml")):
+                    files.append(name + ".asc.aux.xml")
+            elif fmt == "xyz":
+                # One "x y z" line for each pixel with a value, at the pixel's centre
+                with rasterio.open(values) as src, open(os.path.join(where, name + ".xyz"), "w",
+                                                        encoding="utf-8") as f:
+                    t = src.transform
+                    rows = 256
+                    for row in range(0, src.height, rows):
+                        check()
+                        window = Window(0, row, src.width, min(rows, src.height - row))
+                        data = src.read(1, window=window)
+                        ys, xs = np.nonzero(data != part["nodata"])
+                        if len(xs):
+                            cx = t.c + (xs + 0.5) * t.a
+                            cy = t.f + (ys + row + 0.5) * t.e
+                            np.savetxt(f, np.column_stack([cx, cy, data[ys, xs]]), fmt="%.3f")
+                        progress("Writing the points", start + span * (0.45 + 0.55 * min(row + rows, src.height)
+                                                                         / float(src.height)))
+                with open(os.path.join(where, name + ".prj"), "w", encoding="utf-8") as f:
+                    f.write(esri_wkt(part["srs"]))
+                files += [name + ".xyz", name + ".prj"]
+            else:
+                paint("values.tif", "painted.tif", *at(45, 25))
+                os.remove(values)
+                files += finish("painted.tif", True, 70)
+        elif layer == "plant":
+            # Every band cut and resampled (with an alpha band), then WebODM's formula on them
+            run(["gdalwarp"] + common + ["-dstalpha"] + [
+                "-co", "COMPRESS=DEFLATE", "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", source, "bands.tif"],
+                "Exporting", *at(0, 45), cwd=where)
+            expression = (part["paint"] or {}).get("expression")
+            if fmt == "gtiff-raw":
+                paint("bands.tif", name + ".tif", *at(45, 55), expression=expression, raw=True)
+                files.append(name + ".tif")
+            else:
+                paint("bands.tif", "painted.tif", *at(45, 25), expression=expression)
+                files += finish("painted.tif", True, 70)
+            os.remove(os.path.join(where, "bands.tif"))
+        elif fmt == "gtiff-raw":
             main = name + ".tif"
             run(["gdalwarp"] + common + ["-co", "COMPRESS=DEFLATE", "-co", "PREDICTOR=%d" % part["predictor"],
                                          "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", source, main],
@@ -706,31 +1132,7 @@ def make(job, progress_callback=None, should_cancel=None):
             run(["gdalwarp"] + common + ([] if a else ["-dstalpha"]) + [
                 "-co", "COMPRESS=DEFLATE", "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", "bands.vrt", "warped.tif"],
                 "Exporting", *at(1, 65), cwd=where)
-            transparent = part["background"] == "transparent" and fmt != "jpg"
-            cad = fmt == "gtiff-cad"
-            image = name + ".tif" if cad else "image.tif"
-            composite(os.path.join(where, "warped.tif"), os.path.join(where, image), transparent, cad, *at(66, 22))
-            os.remove(os.path.join(where, "warped.tif"))
-            if cad:
-                files.append(image)
-            elif fmt in ("jpg", "png"):
-                main = name + "." + fmt
-                options = ["-co", "QUALITY=90"] if fmt == "jpg" else []
-                run(["gdal_translate", "-of", "JPEG" if fmt == "jpg" else "PNG", "-co", "WORLDFILE=YES"] + options
-                    + [image, main], "Writing the %s" % fmt.upper(), *at(88, 12), cwd=where)
-                world = name + (".jgw" if fmt == "jpg" else ".pgw")
-                os.replace(os.path.join(where, name + ".wld"), os.path.join(where, world))
-                with open(os.path.join(where, name + ".prj"), "w", encoding="utf-8") as f:
-                    f.write(esri_wkt(part["srs"]))
-                files += [main, world, name + ".prj"]
-                # GDAL's sidecar holds the CRS too: QGIS (GDAL) reads the CRS from it, not from the .prj
-                if os.path.isfile(os.path.join(where, main + ".aux.xml")):
-                    files.append(main + ".aux.xml")
-            else:
-                main = name + ".kmz"
-                run(["gdal_translate", "-of", "KMLSUPEROVERLAY", "-co", "FORMAT=AUTO",
-                     "-co", "NAME=%s" % part["title"], image, main], "Writing the KMZ", *at(88, 12), cwd=where)
-                files.append(main)
+            files += finish("warped.tif", False, 66)
         return [(os.path.join(where, f), f) for f in files]
 
     try:
@@ -740,7 +1142,7 @@ def make(job, progress_callback=None, should_cancel=None):
         share = 94.0 / len(parts)
         for i, part in enumerate(parts):
             check()
-            current.update(source=part["source"], title=part["title"])
+            current.update(source=part["source"], title=part["title"], what=part.get("what", "orthophoto"))
             out += one(part, os.path.join(folder, "part-%d" % (i + 1)), i * share, share)
         current["title"] = ""
 
@@ -780,14 +1182,14 @@ def make(job, progress_callback=None, should_cancel=None):
         progress("Done", 100, last=True)
         return {"file": result}
     except Exception as e:
-        log.warning("TweakUI export %s: %s", folder, e, exc_info=not isinstance(e, (Stop, ToolFailed)))
+        log.warning("TweakUI export %s: %s", folder, e, exc_info=not isinstance(e, (Stop, ToolFailed, Unavailable)))
         message = str(e)
-        if isinstance(e, Stop):
+        if isinstance(e, (Stop, Unavailable)):
             pass
         elif (isinstance(e, OSError) and e.errno == errno.ENOSPC) or "No space left" in message:
             message = "The server ran out of disk space"
         elif not os.path.isfile(current["source"]):
-            message = "The orthophoto is no longer available"
+            message = "The %s is no longer available" % current.get("what", "orthophoto")
         else:
             message = "The export failed: %s" % message
         if several and current["title"] and not isinstance(e, Stop):
