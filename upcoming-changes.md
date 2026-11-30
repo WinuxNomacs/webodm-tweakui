@@ -3,9 +3,9 @@
 ## Phases (current and upcoming)
 
 **Up next**
-- **Advanced Orthophoto Export, phase 2: the Export dialog from Download Assets** — an "Orthophoto (Downscaled)"
-  entry in the Download Assets menu (the dashboard's task panel and the map) opens TweakUI's Export dialog for the
-  whole orthophoto. Gives the setting its label, docs, screenshot and changelog line. See "Orthophoto Export".
+- **Advanced Orthophoto Export, phase 2: the Export dialog from Download Assets** (planned 2026-11-30) — an entry
+  in WebODM's Download Assets menu opens TweakUI's Export dialog for the whole orthophoto. Gives the setting its
+  label, docs, screenshot and changelog line. See "Phase 2: the Export dialog from Download Assets".
 
 **Then**
 - **Advanced Orthophoto Export, phase 3: the 2D map's Export control** — a control on the 2D map: draw a
@@ -1241,6 +1241,97 @@ job folder in `MEDIA_TMP`:
   end to end, 8x under 1.1 s. A large orthophoto's time is not measured.
 - Not checked: WebODM's Windows app (the GDAL tools on `PATH` for a plugin's worker job): with phase 2, which has
   something to click there.
+
+### Phase 2: the Export dialog from Download Assets (planned 2026-11-30)
+
+Branch `ortho-export-dialog`. A page script, `ortho_export.js`, adds an entry to WebODM's Download Assets menu and
+opens TweakUI's Export dialog, which drives phase 1's API.
+
+**Checked for this plan** (2026-11-30, both checkouts):
+- WebODM's Download Assets menu is one component, `AssetDownloadButtons.jsx` (the same in 3.3.2 and 4.0.0): a
+  Bootstrap dropdown (`.asset-download-buttons .dropdown-menu`) whose items are links to
+  `/api/projects/<project>/tasks/<task>/download/<asset>`, so the Orthophoto item
+  (`a[href$="/download/orthophoto.tif"]`) gives the project and task ids. It appears in three places: a task's row
+  on the Dashboard (`TaskListItem`, under the expanded task's action buttons), the 2D map's popup for a task's layer
+  (`Map.jsx`, rendered when the popup opens, after fetching the task), and the 3D model view (`ModelView`, a
+  drop-up). Each lists Orthophoto when the task has one.
+- WebODM's own export dialog (`ExportAssetDialog` in `FormDialog`) is a Bootstrap 3 modal shown through jQuery
+  (`.modal.form-dialog > .modal-dialog > .modal-content`, header with a close button and `h4.modal-title`, a
+  `.form-horizontal` body of `.row.form-group.form-inline` rows with `col-sm-3` labels, a footer with Cancel and a
+  primary Download button showing progress). jQuery and its `modal()` are on every WebODM page (`theme_menu.js`
+  already uses jQuery's data API). The dialog copies that markup, so it looks like WebODM's in every theme.
+- WebODM's own export offers the CRS as the task's, Lat/Lon (EPSG:4326), Web Mercator (EPSG:3857), a custom EPSG
+  (remembered in the browser) or a custom PROJ string; the engine takes EPSG codes only.
+- `dev/selector-check.js` checks a script's `SELECTORS` on a page of its `WHERE`: the menu is on the `task` page (an
+  expanded task) and the `model` page; the map's popup needs a click on a layer.
+
+**Setting.** `ortho_export` gets its label "Advanced Orthophoto Export", a summary and More, the preview
+`ortho-export`, and the script `ortho_export.js`, in a new group "Export" of the 2D Map category (phase 3's map
+control joins it).
+
+**The menu entry** ("Orthophoto (Advanced)"). Once a Download Assets menu is in the page (a MutationObserver: WebODM renders it with the task
+row, the map's popup and the 3D view), an entry is added right after Orthophoto, with its icon style; the ids come
+from Orthophoto's link. Re-added if WebODM re-renders the list without it; not added without an Orthophoto item. A
+click opens the dialog (Bootstrap closes the menu).
+
+**The dialog** (`.modal.form-dialog.tweakui-export`, appended to the page's body, so the map popup's small box
+doesn't hold it), title "Advanced Orthophoto Export", the task's name under it:
+- *The orthophoto*: a line from GET: "4935 x 5198 px at 1 cm/px, WGS 84 / UTM zone 16N (EPSG:32616)", and "Cut to the
+  task's crop" when it has one. A non-RGB orthophoto says only GeoTIFF (Raw) can take it, the others greyed out.
+- *Size*: three ways, a button group: **Resolution** (a number in the CRS's units: cm/px for metres below 1 m, else
+  m/px; ft/px for feet; with 1x, 2x, 4x, 8x, 16x buttons that fill it in), **Percent** (of full size, 100% is full
+  size), **Longest Side** (in pixels). Each is sent as `resolution` or as `scale`.
+- *CRS*: as WebODM's: the task's, Lat/Lon (EPSG:4326), Web Mercator (EPSG:3857), Custom EPSG (a number box). No PROJ
+  string (the engine takes EPSG codes). A change of CRS asks a dry run for the full-size resolution there, so the
+  Resolution box and its buttons are in the new CRS's units.
+- *Format*: GeoTIFF (Raw), GeoTIFF (CAD), JPEG + World File, PNG + World File, KMZ, each with a one-line hint (what
+  comes in the zip, "for Civil 3D, Map 3D", "KMZ is always in latitude and longitude").
+- *Background*: White or Transparent, shown for GeoTIFF (CAD), PNG and KMZ.
+- *Result*: a live line from a dry run (debounced, 300 ms after the last change): "1234 x 1300 px, about 4.6 MB
+  before compression" and the file's name; the engine's sentence in its place when it refuses (too large for JPEG,
+  over 4 GB for CAD, finer than full size), with Download disabled then.
+- *Download*: POST; then WebODM's `/api/workers/check/<id>` every 2 s, the button showing "Exporting… 45%";
+  when ready, the browser goes to `/api/workers/get/<id>?filename=<name>` (as WebODM's own export) and the dialog
+  closes; `{url}` (nothing would change) goes straight to WebODM's download. An error (the job's sentence) shows in
+  the dialog, which stays open to try again.
+- Mobile: the modal is Bootstrap's (full width on a phone), the rows stack (`col-sm-*`), the buttons are 44 px tall.
+  Theme variables only (`theme.css`): no colours of its own.
+
+**Engine changes.** The start answer adds `deadline` (seconds: the job's own deadline plus 5 minutes for the queue),
+so the dialog can give up on a job a restarted worker lost.
+
+**Failures** (the dialog waits on a job it can't see):
+- The check request fails (network, server restarting): retried every 2 s, up to 10 in a row, then the error "Lost
+  touch with the server" and Download again.
+- A job that never finishes (the worker restarted and lost it): past `deadline` the dialog stops and says "The
+  export didn't finish: the server may have restarted. Try again."
+- The job's error (`{ready, error}`): its sentence.
+- The dry run fails (network): the result line says so; Download stays available (the POST checks again).
+- The dialog closed mid-export (its close button, Cancel, Esc, the backdrop): it asks first, in the dialog's footer
+  ("Stop the export?" Keep Exporting / Stop); Stop cancels the job (`/api/workers/cancel/<id>`, which the engine
+  honours: its folder is removed) and closes. The page left mid-export: the job is cancelled on `pagehide`
+  (`fetch` with `keepalive` and the CSRF header: a beacon can't send the header Django's CSRF check needs).
+- Every callback wrapped in `TweakUI.guard`; the menu's observer stops when the page unloads.
+
+**Tests.** Jest (`__tests__/ortho_export.test.js`, jsdom, a fake `fetch` and jQuery `modal`): the entry after
+Orthophoto with the right ids in each of the three menus, re-added after a re-render, none without Orthophoto or
+with the setting off; the size arithmetic (each way to the request, the units, the presets); the dry run debounced
+and its refusal shown; the poll to the download URL; a failing check retried then reported; the deadline; a job
+error; cancel. Django: the start answer's `deadline`. Live (`live-check`): the entry and dialog on the Dashboard,
+the 2D map's popup and the 3D view, on 4.0.0 and 3.3.2, desktop and phone width, light and dark themes, a real
+download of each format; WebODM's own export dialog still opens from the same menu; WebODM's Windows app (the zip
+upgraded, the user restarts WebODM for phase 1's Python): the GDAL tools for a plugin's worker job. Screenshot
+`ortho-export` (`dev/screenshots.js`), the 2D Map docs page's section, the README line, `CHANGELOG.md`'s Unreleased
+section; `selector-check`'s `WHERE` for `ortho_export`.
+
+**Decisions** (the user, 2026-11-30):
+1. The menu entry is "Orthophoto (Advanced)", after WebODM's Orthophoto item (as its "Orthophoto (MBTiles)" and
+   "Orthophoto (Tiles)").
+2. In all three menus: a task's row on the Dashboard, a task's popup on the 2D map, the 3D model view.
+3. Closing the dialog during an export asks first; leaving the page cancels the export.
+4. The dialog remembers the last choices in the browser (`localStorage`, read and written in `try`, the defaults
+   when it can't): the size way and value, the CRS choice and custom EPSG, the format, the background. The first
+   time: GeoTIFF (CAD), Resolution at 4x, the task's CRS, white.
 
 
 
