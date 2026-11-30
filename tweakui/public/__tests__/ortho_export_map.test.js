@@ -357,7 +357,7 @@ describe("the tasks on the map", () => {
             {id: "c", project: "7", name: "C", ticked: true, outside: false, types: ["orthophoto"], paints: {}},
             {id: "a", project: "7", name: "A", ticked: false, outside: true, types: ["orthophoto"], paints: {}}
         ]);
-        // The whole orthophoto: the one under the map's centre
+        // The whole map: the task under the map's centre
         expect(om.dialogTasks(tasks, null, {lat: 29.905, lng: -89.895}).filter(t => t.ticked).map(t => t.id)).toEqual(["a"]);
         // An area under none
         expect(om.dialogTasks(tasks, [{lat: 0, lng: 0}, {lat: 0.1, lng: 0}, {lat: 0.1, lng: 0.1}], null)).toEqual([]);
@@ -405,9 +405,10 @@ describe("the panel", () => {
         expect(e.shapeLine.textContent).toBe("Rectangle, 5.3 acres");
     });
 
-    test("Whole Orthophoto opens the dialog without an area; Clear and closing remove the shape", () => {
+    test("Whole Map opens the dialog without an area; Clear and closing remove the shape", () => {
         const {map, c, open, e} = panel();
         c.show(true);
+        expect(e.whole.textContent.trim()).toBe("Whole Map");
         e.whole.click();
         expect(open.mock.calls[0][1].area).toBeNull();
         e.tools.circle.click();
@@ -421,7 +422,7 @@ describe("the panel", () => {
         expect(c.panel.hidden).toBe(true);
     });
 
-    test("an area under no orthophoto says so instead of opening the dialog", () => {
+    test("an area under no layer says so instead of opening the dialog", () => {
         const {map, c, open, e} = panel();
         c.show(true);
         e.tools.rectangle.click();
@@ -429,6 +430,7 @@ describe("the panel", () => {
         e.exportButton.click();
         expect(open).not.toHaveBeenCalled();
         expect(e.message.hidden).toBe(false);
+        expect(e.message.textContent).toBe("No layer shown on the map is under the area.");
     });
 
     test("the polygon's Finish shows while drawing one, enabled from three corners", () => {

@@ -1,5 +1,5 @@
 // 2D Map > Advanced Map Export, on the 2D map: an Export button among the map's action buttons (bottom right)
-// opens a panel to draw an area (a rectangle, a circle or a polygon) or take the whole orthophoto, then opens the
+// opens a panel to draw an area (a rectangle, a circle or a polygon) or take the whole map, then opens the
 // Export dialog (ortho_export.js, loaded first as window.TweakUI.orthoExport) for it, with the tasks whose orthophoto
 // is on the map: WebODM's visible orthophoto layers (a project's map) and Ortho Overlays' ticked ones. A drawn shape
 // can be moved and reshaped by its handles, and is gone on leaving the page. While drawing, the map doesn't pan on a
@@ -36,7 +36,7 @@
             hint: "Click each corner. Click the first corner, double-click or Finish to close it; Backspace takes " +
                 "the last corner back, Esc cancels."}
     ];
-    var IDLE_HINT = "Draw an area to export, or export the whole orthophoto.";
+    var IDLE_HINT = "Draw an area to export, or export the whole map.";
     var EDIT_HINT = "Drag a corner to reshape it, the middle to move it.";
 
     // Geometry, on Leaflet's sphere
@@ -573,7 +573,7 @@
         if (!row || row.querySelector(".tweakui-ex-button")) return null;
         var wrap = el(doc, "div", "tweakui-ex-action");
         var b = button(doc, "btn-sm btn-secondary tweakui-ex-button", null, "fa fa-file-export");
-        b.title = "Advanced Map Export: an area or the whole orthophoto";
+        b.title = "Advanced Map Export: an area or the whole map";
         b.setAttribute("aria-label", "Advanced Map Export");
         b.setAttribute("aria-expanded", "false");
         b.addEventListener("click", ui.guard(NAME, onClick));
@@ -605,7 +605,7 @@
         var body = el(doc, "div", "tweakui-ex-body");
         panel.appendChild(body);
 
-        var whole = button(doc, "btn-default btn-sm btn-block tweakui-ex-whole", "Whole Orthophoto", "far fa-image");
+        var whole = button(doc, "btn-default btn-sm btn-block tweakui-ex-whole", "Whole Map", "far fa-image");
         body.appendChild(whole);
         var tools = el(doc, "div", "btn-group btn-group-justified tweakui-ex-tools");
         tools.setAttribute("role", "group");
@@ -677,13 +677,13 @@
             message.hidden = !text;
         }
 
-        // Opens the dialog for the area (null: the whole orthophoto)
+        // Opens the dialog for the area (null: the whole map)
         function exportFor(points, label) {
             var center = map.getCenter();
             var tasks = dialogTasks(mapTasks(map), points, {lat: center.lat, lng: center.lng});
             var top = tasks.filter(function (t) { return t.ticked; })[0];
             if (!top) {
-                say(points ? "No orthophoto shown on the map is under the area." : "No orthophoto is shown on the map.");
+                say(points ? "No layer shown on the map is under the area." : "No layer is shown on the map.");
                 return;
             }
             say("");

@@ -1139,17 +1139,21 @@
         if (!win.MutationObserver) return;
         // WebODM renders the menu with a task's row, the map's popup and the 3D view, and again on changes: the
         // entries are checked once a frame at most
-        var pending = false;
+        var pending = false, stopped = false;
         var observer = new win.MutationObserver(ui.guard(NAME, function () {
-            if (pending) return;
+            if (pending || stopped) return;
             pending = true;
             (win.requestAnimationFrame || function (fn) { return win.setTimeout(fn, 16); })(ui.guard(NAME, function () {
                 pending = false;
-                addEntries(doc, open);
+                // A check already due when the page was left does nothing
+                if (!stopped) addEntries(doc, open);
             }));
         }));
         observer.observe(doc.body, {childList: true, subtree: true});
-        win.addEventListener("pagehide", function () { observer.disconnect(); });
+        win.addEventListener("pagehide", function () {
+            stopped = true;
+            observer.disconnect();
+        });
     }
 
     return {start: start, SELECTORS: SELECTORS, idsOf: idsOf, addEntries: addEntries, displayUnit: displayUnit,

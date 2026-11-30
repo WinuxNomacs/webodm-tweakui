@@ -12,7 +12,7 @@
   export asks first. Off by default.
 
   On the 2D map, an Export button (bottom right, beside Share) opens a panel to draw an area (a rectangle, a circle or
-  a polygon, then moved and reshaped by its handles) or take the whole orthophoto. The dialog it opens lists the
+  a polygon, then moved and reshaped by its handles) or take the whole map. The dialog it opens lists the
   tasks whose orthophoto is on the map (WebODM's on a project's map, Ortho Overlays' on a task's map); several
   ticked are exported together in one zip, in one CRS and on one pixel grid, so their files overlay pixel for pixel.
   An area's zip holds its boundary as DXF and GeoJSON. Advanced Map Export is now the first setting of the
