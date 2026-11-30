@@ -21,10 +21,13 @@ const log = (...a) => console.log(...a);
     const posts = [];
     page.on("request", r => { if (r.url().includes("/api/plugins/tweakui/export") && r.method() === "POST") posts.push({url: r.url(), body: JSON.parse(r.postData() || "{}")}); });
 
-    await page.goto(base + "/login/");
-    await page.fill("#id_username", user);
-    await page.fill("#id_password", password);
-    await Promise.all([page.waitForNavigation(), page.click("button[type=submit], input[type=submit]")]);
+    // WebODM's Windows app (single-user) logs in whoever opens /; elsewhere, the login form
+    await page.goto(base + "/");
+    if (new URL(page.url()).pathname.startsWith("/login")) {
+        await page.fill("#id_username", user);
+        await page.fill("#id_password", password);
+        await Promise.all([page.waitForNavigation(), page.click("button[type=submit], input[type=submit]")]);
+    }
     const api = (method, url, body) => page.evaluate(async ([method, url, body]) => {
         const csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1];
         const r = await fetch(url, {method, headers: {"Content-Type": "application/json", "X-CSRFToken": csrf}, body: body ? JSON.stringify(body) : undefined});

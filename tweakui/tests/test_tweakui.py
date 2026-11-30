@@ -2761,6 +2761,23 @@ class TestOrthophotoExport(ExportTestCase):
         with open(files["boundary.geojson"]) as f:
             self.assertEqual(json.load(f)["features"][0]["geometry"]["type"], "Polygon")
 
+    def test_the_boundary_dxf_is_written_by_a_gdal_that_refuses_fields_dxf_cant_hold(self):
+        # GDAL 3.13 (WebODM's Windows app) stops on a field the DXF driver can't create, where 3.8 only warns
+        real = shutil.which("ogr2ogr")
+        _folder, log = self.fake_tools(
+            gdalwarp='exec %s "$@"' % shutil.which("gdalwarp"),
+            gdal_translate='exec %s "$@"' % shutil.which("gdal_translate"),
+            ogr2ogr='for a; do last="$a"; done\n'
+                    'if grep -q \'"properties": {}\' "$last"; then exec %s "$@"; fi\n'
+                    'echo "ERROR 1: DXF layer does not support arbitrary field creation" >&2; exit 1' % real)
+        _p, result = self.make({"area": self.rectangle(0.2, 0.2, 0.6, 0.5)})
+        self.assertNotIn("error", result)
+        self.assertIn("ogr2ogr", self.ran(log))
+        files = self.unzip(result)
+        self.assertEqual(sorted(files), ["Field-7-orthophoto-area.tif", "boundary.dxf", "boundary.geojson"])
+        with open(files["boundary.geojson"]) as f:
+            self.assertEqual(json.load(f)["features"][0]["properties"], {"name": "Field-7-orthophoto-area"})
+
     def test_geotiff_cad_is_a_classic_striped_deflate_rgb_tiff_laid_on_white(self):
         from osgeo import gdal
         triangle = self.polygon((0.1, 0.1), (0.9, 0.1), (0.9, 0.9))

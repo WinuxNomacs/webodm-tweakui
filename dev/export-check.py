@@ -48,9 +48,12 @@ def call(method, path, data=None, raw=False, form=None):
             return e.code, content[:200]
 
 
-opener.open(base + "/login/").read()
-status, _ = call("POST", "/login/", form={"username": user, "password": password, "csrfmiddlewaretoken": csrf()},
-                 raw=True)
+# WebODM's Windows app (single-user) logs in whoever opens /; elsewhere, the login form
+opener.open(base + "/").read()
+if not any(c.name == "sessionid" for c in jar):
+    opener.open(base + "/login/").read()
+    status, _ = call("POST", "/login/", form={"username": user, "password": password, "csrfmiddlewaretoken": csrf()},
+                     raw=True)
 status, settings = call("GET", "/api/plugins/tweakui/settings")
 assert status == 200, (status, settings)
 before = settings["ortho_export"]

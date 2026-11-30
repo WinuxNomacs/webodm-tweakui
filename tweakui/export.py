@@ -1151,10 +1151,13 @@ def make(job, progress_callback=None, should_cancel=None):
             check()
             with open(os.path.join(folder, "srs.wkt"), "w", encoding="utf-8") as f:
                 f.write(job["srs"] if several else parts[0]["srs"])
-            with open(os.path.join(folder, "boundary.geojson"), "w", encoding="utf-8") as f:
-                json.dump({"type": "FeatureCollection", "features": [
-                    {"type": "Feature", "properties": {"name": job["name"]}, "geometry": json.loads(boundary)}]}, f)
-            run(["ogr2ogr", "-f", "DXF", "-t_srs", "srs.wkt", "boundary.dxf", "boundary.geojson"],
+            # The GeoJSON keeps the export's name; the DXF is made from a copy without it, since DXF has no such field
+            # and a newer GDAL (3.13, in WebODM's Windows app) stops on it where an older one only warned
+            for name, properties in (("boundary.geojson", {"name": job["name"]}), ("boundary-shape.geojson", {})):
+                with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+                    json.dump({"type": "FeatureCollection", "features": [
+                        {"type": "Feature", "properties": properties, "geometry": json.loads(boundary)}]}, f)
+            run(["ogr2ogr", "-f", "DXF", "-t_srs", "srs.wkt", "boundary.dxf", "boundary-shape.geojson"],
                 "Writing the boundary", 95, 2, cwd=folder)
             out += [(os.path.join(folder, "boundary.dxf"), "boundary.dxf"),
                     (os.path.join(folder, "boundary.geojson"), "boundary.geojson")]
