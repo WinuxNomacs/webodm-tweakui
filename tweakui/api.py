@@ -243,6 +243,21 @@ class FramesView(TaskView):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
+def _export_answer(work):
+    """An export view's answer: work()'s, or the export's refusal as a 404 (no orthophoto) or a 400, or a 500 with
+    a sentence for anything unexpected"""
+    try:
+        return Response(work())
+    except export.NoOrthophoto as e:
+        return Response({"detail": str(e)}, status=status.HTTP_404_NOT_FOUND)
+    except export.ExportError as e:
+        return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception as e:
+        logger.exception("TweakUI export")
+        return Response({"detail": "The export could not be started: %s" % e},
+                        status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
 class ExportView(TaskView):
     """/api/plugins/tweakui/export/<project>/<task>, 2D Map > Advanced Orthophoto Export (export.py), for a user who
     has it on and may see the task (WebODM's task permissions). GET: the orthophoto (export.describe). POST: an
@@ -258,16 +273,7 @@ class ExportView(TaskView):
         return task
 
     def answer(self, work):
-        try:
-            return Response(work())
-        except export.NoOrthophoto as e:
-            return Response({"detail": str(e)}, status=status.HTTP_404_NOT_FOUND)
-        except export.ExportError as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            logger.exception("TweakUI export")
-            return Response({"detail": "The export could not be started: %s" % e},
-                            status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return _export_answer(work)
 
     def get(self, request, project_pk=None, pk=None):
         task = self.task(request, project_pk, pk)
@@ -283,6 +289,35 @@ class ExportView(TaskView):
             return export.summary(p) if dry_run else export.start(task, p)
 
         return self.answer(work)
+
+
+class ExportManyView(TaskView):
+    """POST /api/plugins/tweakui/export/<project>, several tasks of a project in one export (the 2D map's Export
+    control, export.plan_many): {tasks: [task ids], area, scale or resolution, epsg, format, background}, each task
+    checked against WebODM's task permissions; with dry_run, each task's size and the zip's name
+    (export.summary_many), otherwise {celery_task_id, filename, deadline}"""
+
+    def post(self, request, project_pk=None):
+        data = request.data if isinstance(request.data, dict) else {}
+        ids = data.get("tasks")
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            return Response({"detail": "tasks must be a list of task ids"}, status=status.HTTP_400_BAD_REQUEST)
+        tasks = []
+        for pk in dict.fromkeys(ids):
+            task = self.get_and_check_task(request, pk)
+            if str(task.project_id) != str(project_pk):
+                raise exceptions.NotFound()
+            tasks.append(task)
+        if not settings.load(request.user)["ortho_export"]:
+            raise exceptions.PermissionDenied("Advanced Orthophoto Export is off in your TweakUI settings")
+        project = tasks[0].project if tasks else None
+        dry_run = bool(data.get("dry_run"))
+
+        def work():
+            p = export.plan_many(project, tasks, data)
+            return export.summary_many(p) if dry_run else export.start_many(p)
+
+        return _export_answer(work)
 
 
 class StorageView(APIView):

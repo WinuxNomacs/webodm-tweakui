@@ -82,9 +82,11 @@
         return base + "?" + pairs.join("&");
     }
 
+    // The layer of a task's orthophoto, marked with its task (Advanced Orthophoto Export's map control lists the tasks
+    // whose orthophoto is on the map: WebODM's layers carry theirs in their meta)
     function layerFor(L, task, meta, index) {
         var b = meta.bounds.value;
-        return L.tileLayer(tileUrl(task, meta), {
+        var layer = L.tileLayer(tileUrl(task, meta), {
             bounds: L.latLngBounds([[b[1], b[0]], [b[3], b[2]]]),
             minZoom: 0,
             maxZoom: meta.maxzoom + 99,
@@ -94,6 +96,8 @@
             detectRetina: true,
             zIndex: ZINDEX + index
         });
+        layer.tweakuiTask = task;
+        return layer;
     }
 
     function getJSON(fetchFn, url) {
