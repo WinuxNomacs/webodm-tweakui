@@ -9,9 +9,10 @@
   `ogr2ogr` on `PATH`). The app wasn't running when phase 2 was built (2026-11-30).
 
 **Then**
-- **Advanced Orthophoto Export, phase 3: the 2D map's Export control** — a control on the 2D map: draw a
-  rectangle, circle or polygon, or take the whole orthophoto, and export it through the same dialog; several
-  overlapping tasks exported together.
+- **Advanced Orthophoto Export, phase 3: the 2D map's Export control** (planned 2026-11-30) — a control on the 2D
+  map: draw a rectangle, circle or polygon, or take the whole orthophoto, and export it through the same dialog;
+  several overlapping tasks exported together on one pixel grid. With it, the Export settings group moves to the top
+  of the 2D Map settings (the user, 2026-11-30). See "Phase 3: the 2D map's Export control".
 - **Advanced Orthophoto Export, phase 4: more layers** — the DSM, DTM and Plant Health in the dialog and the map
   control.
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -1351,6 +1352,90 @@ section; `selector-check`'s `WHERE` for `ortho_export`.
 4. The dialog remembers the last choices in the browser (`localStorage`, read and written in `try`, the defaults
    when it can't): the size way and value, the CRS choice and custom EPSG, the format, the background. The first
    time: GeoTIFF (CAD), Resolution at 4x, the task's CRS, white.
+
+### Phase 3: the 2D map's Export control (planned 2026-11-30, decided)
+
+Branch `ortho-export-map`. A control on the 2D map draws an area (rectangle, circle, polygon) or takes the whole
+orthophoto, and opens phase 2's Export dialog for it; the dialog can export several overlapping tasks together, on one
+pixel grid. And the Export settings group moves to the top of the 2D Map settings (the user, 2026-11-30).
+
+**Checked for this plan** (2026-11-30, both checkouts, the same in 3.3.2 and 4.0.0):
+- WebODM's map takes a click through `PluginsAPI.Map.handleClick(e)` before opening a layer's popup
+  (`Map.jsx`); a plugin registers with `PluginsAPI.Map.onHandleClick(fn)` (`ApiFactory.js`: a callback that returns
+  true takes the click). So drawing needs no capture-phase listener (as Source Frames uses).
+- `PluginsAPI.Map.didAddControls` gives the Leaflet map (1.3.1), the tiles (each `meta.task` with its project and id)
+  and WebODM's controls: Map Search and Ortho Overlays add their controls through it.
+- WebODM's own layers carry `layer[Symbol.for("meta")].task` and a `zIndexGroup`; its `getNearestTask` picks the
+  topmost visible layer containing a point. Ortho Overlays' layers (`other_tasks.js`) are TweakUI's own tile layers
+  with a z-index and no such meta.
+- A project's map (`/map/project/<p>/`) shows every task's layers; a task's map one task's, plus Ortho Overlays'.
+
+**Settings: Export first.** In `features.py` the Export group moves before Controls in the 2D Map category, so
+Advanced Orthophoto Export is the first setting there; its docs section moves to the top of `docs/map-2d.md` and the
+README's 2D Map line starts with it (anchors kept: the section's heading doesn't change).
+
+**The control.** An Export button bottom right, with WebODM's action buttons (decision 1), opens a small panel
+above it in WebODM's control look:
+- **Whole Orthophoto**: the dialog for the whole orthophoto (as Download Assets' entry), with the task picker.
+- **Rectangle**: press and drag. **Circle**: press at the centre and drag out the radius. **Polygon**: a click (a tap)
+  for each corner, then a click on the first corner, a double-click, or Finish; Backspace takes the last corner back.
+  Esc, or the button again, cancels. While drawing, the map doesn't pan on a drag and WebODM's layer popup doesn't
+  open (the click hook); on a phone, a drag draws (the map pans again when the drawing ends).
+- **Once drawn**: the panel shows the shape and its area (m² or ha, ft² or acres, by WebODM's unit system), **Export
+  Area** (opens the dialog for it) and **Clear**; the shape can be moved and reshaped by its handles (decision 3). One shape at a time; a new
+  one replaces it. Gone on leaving the page (decided).
+- The shape: a Leaflet path in one fixed high-contrast colour with a white outline, as Measure's shapes are (the
+  map's imagery has no theme). A circle goes to the engine as a 64-point polygon.
+
+**The dialog, for an area or several tasks.** `openDialog` takes an area and a list of tasks:
+- The orthophoto line becomes the area's ("Rectangle, 1.2 ha"), and a **Tasks** list shows the tasks whose
+  orthophoto is on the map (decision 2): each with a checkbox, the top one under the area ticked, a task the area
+  misses greyed out with "outside the area".
+- With one task ticked, the export is phase 2's (the task's endpoint, with `area`). With several, it is one zip.
+- The result line: each ticked task's size and the zip's name; a refusal names its task.
+
+**Engine: several tasks in one export.** `POST /api/plugins/tweakui/export/<project>` with `tasks` (task ids of
+that project, each checked against WebODM's task permissions) and the same inputs as one task's:
+- One output CRS (the chosen EPSG, else the first task's CRS) and one pixel grid: the first task's full-size
+  resolution there (times the scale, or the resolution given), its grid's origin when the CRS is its own, else
+  multiples of the resolution. Every task's extent (the area within its orthophoto and its crop) is snapped to that
+  grid, so the files overlay exactly, in CAD too.
+- One job: each task's file in turn (progress across them), then a zip named after the project
+  (`<project>-orthophoto-area-<resolution>.zip`) with each task's file named after its task, the boundary
+  (DXF, GeoJSON), and `not-exported.txt` listing a task the area misses (with the reason). `make` grows a list of
+  parts (it must stay self-contained: `run_function_async` sends one function's source).
+- Dry run: each task's width, height and estimate, the zip's name and total; the checks of one task's export for
+  each (a refusal names the task); disk space for them all.
+
+**Failures** (beyond phase 1's and 2's): a ticked task deleted or its orthophoto gone meanwhile (the job's error
+names it; the others are not kept: one zip or none); a task the area misses (in `not-exported.txt`, not an error);
+the shape crossing itself (the engine's sentence, shown before Download); the drawing interrupted by the page
+leaving (nothing kept); the map's click hook raising (guarded: WebODM's popup then opens as usual).
+
+**Tests.** Django: the several-task plan (one CRS and grid: every file's origin on the grid, the same resolution;
+a task in another CRS carried into the first's; a task the area misses listed, not exported; another user's task
+refused; the zip's names) and the job (each file, `not-exported.txt`, the boundary), with phase 1's fake-tool
+failures in the middle of the second task. Jest: drawing each shape from pointer events (a fake Leaflet map), the
+polygon's finish and Backspace, Esc, editing handles, the click hook taking clicks only while drawing, the circle's
+64 points, the area in both unit systems; the dialog's task list (the top task ticked, outside ones greyed) and the
+several-task request. Live (`live-check`): on 4.0.0 and 3.3.2, a task's map and a project's map with two
+overlapping tasks (on 3.3.2 two imported tasks), each shape at desktop and phone width (touch emulated), the files
+opened with `dev/export-inspect.py` to see them on one grid; Ortho Overlays' ticked task in the list; WebODM's
+popup still opening when not drawing. Screenshot `ortho-export-map`, the docs section, the changelog line; `selector-check` for
+any WebODM selector it needs.
+
+**Decisions** (the user, 2026-11-30):
+1. The Export button sits bottom right, with WebODM's action buttons (snapshot, Share, 3D), added to their
+   `.actionButtons` box as Source Frames' button is (WebODM's `addActionButton` keeps only the buttons that answer
+   first); its panel opens above it. The selector goes in `SELECTORS` and `selector-check`'s `WHERE` (map page).
+2. The Tasks list offers only the tasks whose orthophoto is on the map now: WebODM's visible orthophoto layers (a
+   project's map) and Ortho Overlays' ticked ones; `other_tasks.js` marks its layers with their task for it. The top
+   one under the area (or the map's centre, for Whole Orthophoto) is ticked.
+3. A drawn shape can be moved and reshaped: draggable handles at the rectangle's corners, the polygon's points and the
+   circle's edge, and a centre handle that moves the whole shape (Leaflet markers with a `divIcon`, which Leaflet
+   1.3.1 drags with a mouse or a finger).
+4. A several-task export is in one CRS and on one pixel grid (the first task's), so its files overlay pixel for
+   pixel.
 
 
 
