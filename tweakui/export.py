@@ -67,6 +67,8 @@ JPEG_LIMIT = 65000
 CAD_LIMIT = 4 * 1024 ** 3
 # How much smaller than full size at most
 MAX_SCALE = 1000
+# The share of the disk an export must leave free: WebODM processes tasks on the same disk
+DISK_RESERVE = 0.1
 # A GDAL run's deadline: this, plus a second for each PIXELS_PER_SECOND of output (only to stop a hung tool)
 DEADLINE_BASE = 600
 PIXELS_PER_SECOND = 250000
@@ -90,9 +92,13 @@ class Outside(ExportError):
 
 def _srs(definition=None, epsg=None):
     srs = osr.SpatialReference()
-    if epsg is not None and srs.ImportFromEPSG(epsg) != 0:
-        return None
-    if epsg is None and definition and srs.ImportFromWkt(definition) != 0:
+    try:
+        if epsg is not None and srs.ImportFromEPSG(epsg) != 0:
+            return None
+        if epsg is None and definition and srs.ImportFromWkt(definition) != 0:
+            return None
+    except (OverflowError, TypeError, RuntimeError):
+        # A code too large for GDAL's int, or GDAL's exceptions turned on
         return None
     # Longitude first, as GeoJSON and Leaflet have it (GDAL 3 otherwise follows EPSG:4326's latitude first)
     srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
@@ -180,6 +186,8 @@ def _paint(task, data, layer, band_count):
     if layer == "plant":
         formula = data.get("formula") or defaults["formula"]
         bands = data.get("bands") or (defaults["bands"] if formula == defaults["formula"] else "auto")
+        if not isinstance(formula, str) or not isinstance(bands, str):
+            raise ExportError("Plant Health: the formula and its bands must be text")
         paint["expression"], hrange = _expression(task, formula, bands, band_count)
         paint["formula"] = formula
     paint["color_map"] = _color_map(data.get("color_map") or defaults["color_map"])
@@ -192,7 +200,7 @@ def _paint(task, data, layer, band_count):
     if rescale not in (None, "", []):
         try:
             low, high = float(rescale[0]), float(rescale[1])
-        except (TypeError, ValueError, IndexError):
+        except (TypeError, ValueError, IndexError, KeyError):
             raise ExportError("Rescale must be two numbers")
         if not (math.isfinite(low) and math.isfinite(high)) or low >= high:
             raise ExportError("Rescale must be two numbers, the first the smaller")
@@ -314,6 +322,21 @@ def _crop_json(crop):
         geom = ogr.CreateGeometryFromWkt(crop.wkt)
         return geom.ExportToJson() if geom is not None else None
     return json.dumps(crop)
+
+
+def _crop(value):
+    """The task's crop as WebODM stored it, as an OGR geometry: a Polygon or a MultiPolygon (3.3.2 stores the crop cut
+    by the extent), repaired when that cut left a ring touching itself (4.1.0's clip); None when it can't be read"""
+    geom = ogr.CreateGeometryFromJson(value) if value else None
+    if geom is None or geom.IsEmpty():
+        return None
+    if not geom.IsValid():
+        geom = geom.Buffer(0)
+    if (geom is None or geom.IsEmpty() or geom.GetArea() <= 0
+            or ogr.GT_Flatten(geom.GetGeometryType()) not in (ogr.wkbPolygon, ogr.wkbMultiPolygon)):
+        return None
+    geom.AssignSpatialReference(_wgs84())
+    return geom
 
 
 def _polygon(value, what):
@@ -460,13 +483,13 @@ def plan(task, data, grid=None):
     if not isinstance(data, dict):
         raise ExportError("Expected an object")
     layer = data.get("layer") or "orthophoto"
-    if layer not in LAYERS:
+    if not isinstance(layer, str) or layer not in LAYERS:
         raise ExportError("Unknown layer: %s" % layer)
     what = LAYERS[layer]["what"]
     path, ds, src_srs = _open(task, layer)
 
     fmt = data.get("format") or "gtiff-raw"
-    if fmt not in FORMATS:
+    if not isinstance(fmt, str) or fmt not in FORMATS:
         raise ExportError("Unknown format: %s" % fmt)
     if fmt not in LAYERS[layer]["formats"]:
         raise ExportError("The %s can't be exported as %s" % (what, fmt))
@@ -491,13 +514,15 @@ def plan(task, data, grid=None):
         dst_srs = src_srs
         epsg = None
     else:
-        try:
-            epsg = int(epsg)
-        except (TypeError, ValueError):
+        if isinstance(epsg, bool) or not (isinstance(epsg, int) or (isinstance(epsg, str) and epsg.strip().isdigit())):
             raise ExportError("EPSG must be a whole number")
+        epsg = int(epsg)
         dst_srs = _srs(epsg=epsg) if epsg > 0 else None
         if dst_srs is None:
             raise ExportError("Unknown EPSG code: %s" % epsg)
+        # A geocentric or a vertical CRS would make a file of nothing a map can show
+        if dst_srs.IsGeocentric() or not (dst_srs.IsProjected() or dst_srs.IsGeographic()):
+            raise ExportError("EPSG:%d isn't a map projection or latitude and longitude" % epsg)
     same_crs = bool(dst_srs.IsSame(src_srs))
 
     scale = _number(data, "scale", 1)
@@ -555,7 +580,9 @@ def plan(task, data, grid=None):
     crop_geom = None
     if crop_json:
         # A crop that can't be read refuses the export rather than export more than the task shows
-        crop_geom = _polygon(crop_json, "task's crop")
+        crop_geom = _crop(crop_json)
+        if crop_geom is None:
+            raise ExportError("The task's crop can't be read")
     cut = area_geom
     if crop_geom is not None:
         cut = crop_geom if cut is None else cut.Intersection(crop_geom)
@@ -575,7 +602,8 @@ def plan(task, data, grid=None):
         if layer in ELEVATION and _no_values(ds, inside):
             raise Outside("The area has no elevations in the %s" % what)
         if not same_crs:
-            inside.Segmentize(max(native * 10, 1e-9))
+            # Densified in the orthophoto's own units (it is still in its CRS), every ten of its pixels
+            inside.Segmentize(max(abs(gt[1]) * 10, 1e-9))
             if inside.TransformTo(dst_srs) != 0:
                 raise ExportError("The area can't be carried into EPSG:%s" % epsg)
         xmin, xmax, ymin, ymax = inside.GetEnvelope()
@@ -612,9 +640,7 @@ def plan(task, data, grid=None):
         needed = estimated + width * height * 4
     else:
         needed = estimated * (2 if fmt in RGB_FORMATS else 1)
-    if needed > shutil.disk_usage(folder).free:
-        raise ExportError("The server hasn't the disk space for this export (about %s needed): choose a lower "
-                          "resolution or a smaller area" % _size(needed))
+    _check_disk(folder, needed)
 
     # An elevation model's values in the output CRS's unit (feet in a State Plane zone in feet)
     z_factor, z_unit = 1.0, None
@@ -630,7 +656,8 @@ def plan(task, data, grid=None):
     asset = layer
     if layer == "plant":
         asset = "plant-" + (_slug(paint["formula"]) or "index")
-    name = get_asset_download_filename(task, asset)
+    # WebODM's name starts with "-" for a task named "- Field 3" or "Поле 1", which GDAL would take for an option
+    name = get_asset_download_filename(task, asset).lstrip("-") or asset
     if area_geom is not None:
         name += "-area"
     label = resolution_label(res, unit)
@@ -667,6 +694,26 @@ def plan(task, data, grid=None):
             "label": label if not full_size else "", "layer": layer, "z_units": z_unit, "job": job}
 
 
+# A path in a message: only its file's name is kept (make() has its own copy: it is sent to the worker alone)
+PATH = re.compile(r"(?:[A-Za-z]:)?[\\/][^\s:'\"]*[\\/]([^\s\\/:'\"]+)")
+
+
+def without_paths(text):
+    """A message without the server's folders"""
+    return PATH.sub(r"\1", text)
+
+
+def _check_disk(folder, needed):
+    """Refuses an export the disk hasn't room for, or one that would leave less than DISK_RESERVE of it free"""
+    usage = shutil.disk_usage(folder)
+    if needed > usage.free:
+        raise ExportError("The server hasn't the disk space for this export (about %s needed): choose a lower "
+                          "resolution or a smaller area" % _size(needed))
+    if needed > usage.free - usage.total * DISK_RESERVE:
+        raise ExportError("This export would leave less than %d%% of the server's disk free (about %s needed): choose a "
+                          "lower resolution or a smaller area" % (round(DISK_RESERVE * 100), _size(needed)))
+
+
 def _size(n):
     for unit in ("bytes", "KB", "MB", "GB"):
         if n < 1024 or unit == "GB":
@@ -701,6 +748,8 @@ def _layers(data):
     if len(layers) > MAX_LAYERS:
         raise ExportError("At most %d layers in one export" % MAX_LAYERS)
     names = [entry.get("layer") or "orthophoto" for entry in layers]
+    if not all(isinstance(n, str) and n in LAYERS for n in names):
+        raise ExportError("Unknown layer: %s" % next(n for n in names if not isinstance(n, str) or n not in LAYERS))
     if len(set(names)) != len(names):
         raise ExportError("Each layer once")
     return [{k: entry.get(k) for k in LAYER_KEYS} for entry in layers]
@@ -753,10 +802,7 @@ def plan_many(project, tasks, data):
         raise Outside("The area is outside every task's %s" % (
             "orthophoto" if len(layers) == 1 and layers[0].get("layer") in (None, "orthophoto") else "layers"))
     first = parts[0]
-    needed = sum(p["needed"] for p in parts)
-    if needed > shutil.disk_usage(tmp_folder()).free:
-        raise ExportError("The server hasn't the disk space for this export (about %s needed): choose a lower "
-                          "resolution or a smaller area" % _size(needed))
+    _check_disk(tmp_folder(), sum(p["needed"] for p in parts))
     # Each file named after its task and layer (twice the same name: numbered)
     seen = {}
     for p in parts:
@@ -770,13 +816,18 @@ def plan_many(project, tasks, data):
         prefix = _slug(project.name) or "project"
     else:
         from app.api.common import get_asset_download_filename
-        prefix = get_asset_download_filename(tasks[0], "").rstrip("-") or "task"
+        prefix = get_asset_download_filename(tasks[0], "").strip("-") or "task"
     name = prefix + ("-orthophoto" if only_orthophoto else "-export") + ("-area" if first["area"] else "")
     if first["label"]:
         name += "-" + first["label"]
     folder = os.path.join(tmp_folder(), "tweakui-export-%s" % uuid.uuid4().hex)
-    job = {"folder": folder, "name": name, "zip": True, "deadline": sum(p["job"]["deadline"] for p in parts),
-           "boundary": first["job"]["boundary"], "srs": first["job"]["srs"],
+    deadline = sum(p["job"]["deadline"] for p in parts)
+    limit = getattr(django_settings, "WORKERS_MAX_TIME_LIMIT", None)
+    if limit:
+        deadline = min(deadline, max(int(limit) - 30, 30))
+    # The boundary is the drawn area (each task's file is cut to its own crop too)
+    boundary = _polygon(data["area"], "area").ExportToJson() if first["area"] else None
+    job = {"folder": folder, "name": name, "zip": True, "deadline": deadline, "boundary": boundary, "srs": first["job"]["srs"],
            "missed": ["%s: %s" % (m["task"], m["reason"]) for m in missed],
            "parts": [dict(p["job"], folder=None, zip=False, boundary=None) for p in parts]}
     return {"parts": [dict(summary(p), task=p["job"]["task"]) for p in parts], "missed": missed,
@@ -943,7 +994,8 @@ def make(job, progress_callback=None, should_cancel=None):
                 profile.update(tiled=False, blockysize=16, BIGTIFF="NO")
             else:
                 profile.update(tiled=True, blockxsize=512, blockysize=512, BIGTIFF="IF_SAFER")
-            rows = 512
+            # 512 rows at a time, fewer for a very wide image (several float copies of them are held), whole strips
+            rows = max(16, min(512, 4000000 // max(src.width, 1) // 16 * 16))
             with rasterio.open(target, "w", **profile) as dst:
                 for row in range(0, src.height, rows):
                     check()
@@ -1086,6 +1138,8 @@ def make(job, progress_callback=None, should_cancel=None):
                                                         encoding="utf-8") as f:
                     t = src.transform
                     rows = 256
+                    # Coordinates in degrees need nine decimals (0.001 degree is about 111 m); elevations keep three
+                    numbers = ["%.9f", "%.9f", "%.3f"] if osr.SpatialReference(part["srs"]).IsGeographic() else "%.3f"
                     for row in range(0, src.height, rows):
                         check()
                         window = Window(0, row, src.width, min(rows, src.height - row))
@@ -1094,7 +1148,7 @@ def make(job, progress_callback=None, should_cancel=None):
                         if len(xs):
                             cx = t.c + (xs + 0.5) * t.a
                             cy = t.f + (ys + row + 0.5) * t.e
-                            np.savetxt(f, np.column_stack([cx, cy, data[ys, xs]]), fmt="%.3f")
+                            np.savetxt(f, np.column_stack([cx, cy, data[ys, xs]]), fmt=numbers)
                         progress("Writing the points", start + span * (0.45 + 0.55 * min(row + rows, src.height)
                                                                          / float(src.height)))
                 with open(os.path.join(where, name + ".prj"), "w", encoding="utf-8") as f:
@@ -1171,6 +1225,7 @@ def make(job, progress_callback=None, should_cancel=None):
             result = os.path.join(folder, job["name"] + ".zip")
             with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
                 for path, arcname in out:
+                    check()
                     z.write(path, arcname)
         else:
             result = os.path.join(folder, out[0][1])
@@ -1194,7 +1249,8 @@ def make(job, progress_callback=None, should_cancel=None):
         elif not os.path.isfile(current["source"]):
             message = "The %s is no longer available" % current.get("what", "orthophoto")
         else:
-            message = "The export failed: %s" % message
+            # The server's folders left out: a path keeps only its file's name
+            message = "The export failed: %s" % re.sub(r"(?:[A-Za-z]:)?[\\/][^\s:'\"]*[\\/]([^\s\\/:'\"]+)", r"\1", message)
         if several and current["title"] and not isinstance(e, Stop):
             message = "%s: %s" % (current["title"], message)
         shutil.rmtree(folder, ignore_errors=True)

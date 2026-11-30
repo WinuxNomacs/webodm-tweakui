@@ -254,7 +254,7 @@ def _export_answer(work):
         return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception as e:
         logger.exception("TweakUI export")
-        return Response({"detail": "The export could not be started: %s" % e},
+        return Response({"detail": "The export could not be started: %s" % export.without_paths(str(e))},
                         status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
@@ -302,6 +302,10 @@ class ExportManyView(TaskView):
         ids = data.get("tasks")
         if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
             return Response({"detail": "tasks must be a list of task ids"}, status=status.HTTP_400_BAD_REQUEST)
+        # Refused before any is looked up
+        if len(dict.fromkeys(ids)) > export.MAX_TASKS:
+            return Response({"detail": "At most %d tasks in one export" % export.MAX_TASKS},
+                            status=status.HTTP_400_BAD_REQUEST)
         tasks = []
         for pk in dict.fromkeys(ids):
             task = self.get_and_check_task(request, pk)

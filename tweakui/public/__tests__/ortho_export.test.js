@@ -395,6 +395,40 @@ describe("exporting", () => {
     });
 });
 
+describe("the release review of 1.2.0", () => {
+    test("a size check answering just after Download keeps it disabled, so a second click starts nothing", async () => {
+        let answer;
+        const routes = defaultRoutes({["POST " + API]: body => body.dry_run ? defaultRoutes()("POST", API, body) :
+            new Promise(r => { answer = r; })});
+        const {s, c, e} = open(routes);
+        await flush();
+        await c.run(ox.DRY_DELAY);
+        e.presetButtons[8].click();
+        e.downloadButton.click();
+        await flush();
+        await c.run(ox.DRY_DELAY);
+        expect(e.downloadButton.disabled).toBe(true);
+        e.downloadButton.click();
+        await flush();
+        const starts = s.calls.filter(x => x.method === "POST" && x.url === API && !x.body.dry_run);
+        expect(starts.length).toBe(1);
+        expect(starts[0].body.scale).toBe(8);
+        answer({ok: true, status: 200, json: () => Promise.resolve({celery_task_id: "job-1", filename: "f.tif", deadline: 900})});
+        await flush();
+        expect(e.downloadButton.disabled).toBe(true);
+        expect(e.downloadButton.textContent).toContain("Exporting");
+    });
+
+    test("names the layer it is reading while the dialog loads", () => {
+        const s = server(() => new Promise(() => {}));
+        ox.openDialog(document, window, {project: "7", task: "abc"}, {fetch: s.fetch, $: null}, {layers: ["dsm"]});
+        expect(document.querySelector(".tweakui-export-loading").textContent.trim()).toBe("Reading the Surface Model…");
+        document.body.innerHTML = "";
+        ox.openDialog(document, window, {project: "7", task: "abc"}, {fetch: s.fetch, $: null});
+        expect(document.querySelector(".tweakui-export-loading").textContent.trim()).toBe("Reading the orthophoto…");
+    });
+});
+
 describe("an area and several tasks (the 2D map's Export control)", () => {
     const MANY = "/api/plugins/tweakui/export/7";
     const API2 = "/api/plugins/tweakui/export/7/def";

@@ -287,7 +287,8 @@
         }
 
         var choices = load(win);
-        var infos = {}, natives = {}, dryTimer = null, drySeq = 0, job = null, closed = false;
+        // starting: Download clicked, the server not yet answered
+        var infos = {}, natives = {}, dryTimer = null, drySeq = 0, job = null, closed = false, starting = false;
 
         // The markup: WebODM's FormDialog
         var modal = el(doc, "div", "modal form-dialog tweakui-export");
@@ -316,7 +317,9 @@
         error.hidden = true;
         var loading = el(doc, "p", "tweakui-export-loading");
         loading.appendChild(el(doc, "i", "fa fa-circle-notch fa-spin"));
-        loading.appendChild(doc.createTextNode(" Reading the orthophoto…"));
+        var reading = (options.layers || [])[0];
+        loading.appendChild(doc.createTextNode(" Reading the " + (reading && reading !== "orthophoto" && LAYER_NAMES[reading] ?
+            LAYER_NAMES[reading] : "orthophoto") + "…"));
         var form = el(doc, "div", "form-horizontal");
         form.hidden = true;
         body.appendChild(error);
@@ -678,7 +681,7 @@
             result.textContent = text;
             result.classList.toggle("alert", !!refused);
             result.classList.toggle("alert-warning", !!refused);
-            downloadButton.disabled = !!refused || !!job;
+            downloadButton.disabled = !!refused || !!job || starting;
         }
 
         function params() {
@@ -781,7 +784,7 @@
                     render();
                     dryRun();
                 }), ui.guard(NAME, function () {
-                    if (!closed) setResult("The size couldn't be checked (no answer from the server).", false);
+                    if (!closed && seq === drySeq) setResult("The size couldn't be checked (no answer from the server).", false);
                 }));
         }
 
@@ -864,9 +867,14 @@
                 return;
             }
             showError("");
+            // A size check still due or on its way is dropped: its answer would enable Download again
+            cancelLater(dryTimer);
+            drySeq++;
+            starting = true;
             exporting(true);
             progress(null);
             request(doc, fetchFn, "POST", endpoint(), bodyOf(p.params)).then(ui.guard(NAME, function (r) {
+                starting = false;
                 if (closed) return;
                 if (!r.ok) {
                     exporting(false);
@@ -884,6 +892,7 @@
                 win.addEventListener("pagehide", onLeave);
                 job.timer = later(ui.guard(NAME, check), POLL);
             }), ui.guard(NAME, function () {
+                starting = false;
                 if (closed) return;
                 exporting(false);
                 showError("The export couldn't be started (no answer from the server). Try again.");
