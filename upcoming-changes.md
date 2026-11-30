@@ -8,10 +8,6 @@
   from the dialog, and an area of two tasks from the map's Export control: whether a plugin's worker job finds the GDAL tools there (`gdalwarp`, `gdal_translate`,
   `ogr2ogr` on `PATH`), and phase 4's layers (WebODM's `export_raster` for Plant Health and the painted ones). The app wasn't running when phases 2 to 4 were built (2026-11-30).
 
-- **Administration > TweakUI through WebODM 4.1.0's admin menu** (asked in chat, 2026-11-30, decided) —
-  WebODM's `admin_menu()` and `settings_button_url()` on 4.1.0 and later, main.js's link as the fallback before it.
-  See "Administration through WebODM 4.1.0's admin menu".
-
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
 
@@ -32,6 +28,15 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **Administration > TweakUI through WebODM 4.1.0's admin menu** (2026-11-30) — branch `admin-menu`: `plugin.py`
+  (`admin_menu()`, superusers only, and `settings_button_url()`, the Plugins cog), `main.js` (`adminMenu`: its own
+  link after Application only when WebODM hasn't one, and the active link on the page either way); tests
+  `TestAccess.test_webodm_4_1_lists_the_page_last_in_administration_for_superusers_and_gives_it_a_cog` (the staff
+  account's view included), `page_url` through WebODM's `get_include_js_urls` (4.1.0's `?v=`), `main.test.js`. The
+  8005 stack moved to 4.1.0 (`dev/webodm.sh`, its checkout guard), CLAUDE.md, skills and docs say 4.1.0; docs
+  `administration.md`, CHANGELOG, "tested on" lines. Django 218 on 4.1.0 and 3.3.2, selector check on 4.1.0, live
+  on 4.1.0 (one link after Application, active on its page, the cog opens it, the header with 4.1.0's language list
+  in the user menu), 3.3.2 and 4.0.0 (the fallback). See "Administration through WebODM 4.1.0's admin menu".
 - **Advanced Map Export, phase 4: more layers** (2026-11-30) — branch `ortho-export-layers`: `tweakui/export.py`
   (`LAYERS`, `describe`'s layers, `plan`'s `layer`, `z_factor` and `clamp`, `plan_many` over layers, `make`'s DEM and
   Plant Health paths through WebODM's `export_raster`, ASCII Grid and XYZ writers), `ortho_export.js` (the Layers
