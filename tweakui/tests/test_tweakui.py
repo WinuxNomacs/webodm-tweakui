@@ -4,6 +4,7 @@ settings (the data store, the API, settings.js and the settings page), the theme
 Storage and Performance.
 """
 import errno
+import inspect
 import json
 import math
 import os
@@ -23,7 +24,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils.html import escape
 from rest_framework import status
 
-from app.plugins import disable_plugin, enable_plugin, get_plugin_by_name
+from app.plugins import Menu, disable_plugin, enable_plugin, get_plugin_by_name
 from app.models import Project, Task
 from app.plugins.data_store import UserDataStore
 from app.tests.classes import BootTestCase
@@ -35,6 +36,14 @@ API = "/api/plugins/tweakui/settings"
 def plugin_scripts():
     """The scripts the plugin puts on every page, in order"""
     return get_plugin_by_name("tweakui").include_js_files()
+
+
+def page_url(name, css=False):
+    """The URL WebODM puts on its pages for one of the plugin's scripts or stylesheets (4.1.0 adds ?v=<version>)"""
+    plugin = get_plugin_by_name("tweakui")
+    base = "/plugins/tweakui/" + name
+    return next(u for u in (plugin.get_include_css_urls() if css else plugin.get_include_js_urls())
+                if u == base or u.startswith(base + "?"))
 
 
 def defaults(**changes):
@@ -97,7 +106,7 @@ class TestThePlugin(TweakUITestCase):
         for name in ("settings.js", "core.js", "main.js", "task_options.js", "theme_menu.js", "units_menu.js",
                      "movable_controls.js", "vendor/split/split.js", "other_tasks.js", "pick3d.js", "source_frames.js",
                      "zoom_override.js", "map_search.js", "surprise_me.js"):
-            self.assertContains(res, "<script src='/plugins/tweakui/%s'></script>" % name, html=True)
+            self.assertContains(res, "<script src='%s'></script>" % page_url(name), html=True)
         html = res.content.decode()
         # The settings, then the helpers (core.js), before every other script
         self.assertLess(html.index("/plugins/tweakui/settings.js"), html.index("/plugins/tweakui/core.js"))
@@ -109,7 +118,7 @@ class TestThePlugin(TweakUITestCase):
         for name in ("source_frames.js", "zoom_override.js"):
             self.assertLess(html.index("/plugins/tweakui/pick3d.js"), html.index("/plugins/tweakui/" + name))
         for name in ("main.css", "theme.css", "vendor/split/split.css"):
-            self.assertContains(res, "<link href='/plugins/tweakui/%s' rel='stylesheet' type='text/css'>" % name,
+            self.assertContains(res, "<link href='%s' rel='stylesheet' type='text/css'>" % page_url(name, css=True),
                                 html=True)
 
     def test_the_scripts_and_stylesheet_are_served(self):
@@ -2371,6 +2380,23 @@ class TestAccess(TweakUITestCase):
         res = strict.patch(ACCESS, json.dumps({"storage_view": False}), content_type="application/json")
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(self.admin.get(ACCESS).json(), {"tile_cache": True, "load_ahead_on": True, "storage_view": True, "performance_view": True})
+
+    def test_webodm_4_1_lists_the_page_last_in_administration_for_superusers_and_gives_it_a_cog(self):
+        plugin = get_plugin_by_name("tweakui")
+        self.assertEqual(plugin.settings_button_url(), ACCESS_PAGE)
+        link = 'href="%s"' % ACCESS_PAGE
+        if "admin_only" not in inspect.signature(Menu).parameters:
+            # Before 4.1.0 WebODM calls neither, and main.js adds the link
+            self.assertEqual(plugin.admin_menu(), [])
+            self.assertNotContains(self.admin.get("/dashboard/"), link)
+            return
+        [menu] = plugin.admin_menu()
+        self.assertEqual((str(menu.label), menu.link, menu.css_icon, menu.admin_only),
+                         ("TweakUI", ACCESS_PAGE, "fa fa-sliders-h fa-fw", True))
+        body = self.admin.get("/dashboard/").content.decode()
+        self.assertLess(body.index('href="/admin/app/"'), body.index(link))
+        self.assertNotContains(self.login("teststaff").get("/dashboard/"), link)
+        self.assertContains(self.admin.get("/admin/app/plugin/"), link + '><i class="fa fa-cog"></i>')
 
     def test_both_are_available_until_withheld_and_only_known_features_take_a_bool(self):
         self.assertEqual(self.withhold(storage_view=False), {"tile_cache": True, "load_ahead_on": True, "storage_view": False, "performance_view": True})

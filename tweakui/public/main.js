@@ -9,7 +9,7 @@
         PERFORMANCE = "/plugins/tweakui/performance/", ADMIN = "/plugins/tweakui/admin/";
     // The WebODM elements it relies on, to check against a new WebODM: the side menu, its About item and
     // Administration's Theme item
-    var SELECTORS = {sideMenu: "#side-menu", about: "#about-menu", adminTheme: '#side-menu .nav-second-level a[href^="/admin/app/theme/"]'};
+    var SELECTORS = {sideMenu: "#side-menu", about: "#about-menu", adminApplication: '#side-menu .nav-second-level a[href="/admin/app/"]'};
 
     function sideItem(href) { return ui.sideItem(document, href); }
 
@@ -72,17 +72,22 @@
         }
     }
 
-    // Administration > TweakUI, for superusers (settings.js says so): WebODM has no hook in Administration, so the
-    // link goes right after its Theme item. On that page, Administration is open with the link active.
+    // Administration > TweakUI, for superusers (settings.js says so): WebODM 4.1.0 and later list it themselves
+    // (plugin.py's admin_menu); before, the link is added here, last in Administration (after Application), where
+    // 4.1.0 puts it. On that page, Administration is open with the link active (WebODM marks no link active itself).
     function adminMenu() {
-        if (!ui.superuser || document.querySelector(SELECTORS.sideMenu + ' a[href="' + ADMIN + '"]')) return;
-        var theme = document.querySelector(SELECTORS.adminTheme);
-        if (!theme) return;
-        var list = theme.parentNode.parentNode, li = ui.sideLink(document, "TweakUI", ADMIN, "fa fa-sliders-h fa-fw");
-        list.insertBefore(li, theme.parentNode.nextSibling);
-        if (window.location.pathname !== ADMIN) return;
-        li.firstChild.className = "active";
-        var admin = list.parentNode;
+        if (!ui.superuser) return;
+        var link = document.querySelector(SELECTORS.sideMenu + ' a[href="' + ADMIN + '"]');
+        if (!link) {
+            var application = document.querySelector(SELECTORS.adminApplication);
+            if (!application) return;
+            var li = ui.sideLink(document, "TweakUI", ADMIN, "fa fa-sliders-h fa-fw");
+            application.parentNode.parentNode.insertBefore(li, application.parentNode.nextSibling);
+            link = li.firstChild;
+        }
+        if (window.location.pathname !== ADMIN || /\bactive\b/.test(link.className)) return;
+        link.className += (link.className ? " " : "") + "active";
+        var list = link.parentNode.parentNode, admin = list.parentNode;
         if (!/\bactive\b/.test(admin.className)) admin.className += " active";
         // metisMenu has started: show the list open, as it would for the active item
         var $ = window.jQuery;

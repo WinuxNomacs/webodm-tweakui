@@ -1,13 +1,13 @@
 ---
 name: live-check
-description: Check a UI change in a real headless browser against the plugin's dev servers (WebODM 4.0.0 on http://localhost:8005, 3.3.2 on http://localhost:8006, and WebODM's Windows app through dev/windows-relay.js on http://localhost:8007), then remove whatever the check created. Use after building or fixing anything visible.
+description: Check a UI change in a real headless browser against the plugin's dev servers (WebODM 4.1.0 on http://localhost:8005, 3.3.2 on http://localhost:8006, and WebODM's Windows app through dev/windows-relay.js on http://localhost:8007), then remove whatever the check created. Use after building or fixing anything visible.
 ---
 
 # Live browser check
 
 ## Login
 
-The change is checked on 4.0.0 (http://localhost:8005); before a merge of anything visible, also on 3.3.2
+The change is checked on 4.1.0 (http://localhost:8005); before a merge of anything visible, also on 3.3.2
 (http://localhost:8006, `TW_WEBODM=3.3.2 dev/webodm.sh up`; stop it again if you started it).
 
 Log in at `/login/` with the dev account the user has given for this machine (kept in the project memory, never
@@ -47,7 +47,7 @@ from `dev/webodm.sh`) shows them as GDAL reads them. Check the sizes and resolut
 from their `.aux.xml`), `II*` (a classic TIFF) and full-width 16-row strips for GeoTIFF (CAD), white or a clear alpha
 outside an area, and the zips' world file, `.prj` and boundary files.
 
-- 3.3.2 has no tasks: make a zip holding `odm_orthophoto/odm_orthophoto.tif` (copied from a 4.0.0 task with
+- 3.3.2 has no tasks: make a zip holding `odm_orthophoto/odm_orthophoto.tif` (copied from a 4.1.0 task with
   `docker cp`), create a project named "Live check export", and import the zip
   (`POST /api/projects/<id>/tasks/import`, a `file`, `--form-string name=...`); a crop set on that task (PATCH the
   task's `crop`) checks 3.3.2's GEOS crop.
@@ -60,7 +60,7 @@ outside an area, and the zips' world file, `.prj` and boundary files.
 ## Advanced Map Export on the 2D map (the Export control)
 
 - `node dev/export-map-check.js BASE USER PASSWORD OUTDIR TASK [PROJECT]` drives it at desktop and phone width (a
-  finger through CDP touch events) and prints what it saw; look at OUTDIR's screenshots. On 4.0.0: TestRGB's task
+  finger through CDP touch events) and prints what it saw; look at OUTDIR's screenshots. On 4.1.0: TestRGB's task
   and project 1 (TestThermal and TestRGB overlap there).
 - 3.3.2: `python3 dev/export-import.py BASE USER PASSWORD ZIP` makes "Live check export" with two tasks from one
   orthophoto zip (as above). WebODM's project map shows only one of two near-identical tasks, so run the map check
@@ -80,7 +80,7 @@ outside an area, and the zips' world file, `.prj` and boundary files.
   Health as index values, an ASCII Grid from the Dashboard's Surface Model (Advanced), and opens the dialog at phone
   width; it prints the dialog's lines, the dry run's request and any failed request. The task needs a Surface Model
   (TestRGB has one, no Terrain Model). `dev/export-inspect.py` reads every image in the zips, `.asc` and `.xyz` too.
-- 3.3.2: a zip holding `odm_orthophoto/odm_orthophoto.tif` and `odm_dem/dsm.tif` (both from the 4.0.0 task) through
+- 3.3.2: a zip holding `odm_orthophoto/odm_orthophoto.tif` and `odm_dem/dsm.tif` (both from the 4.1.0 task) through
   `dev/export-import.py`, as above. Its selector check reports `ortho_export.dsm` missing unless a task there has a
   Surface Model.
 - Afterwards, as for the engine.

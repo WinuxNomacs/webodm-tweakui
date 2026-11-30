@@ -6,7 +6,7 @@ description: Run the TweakUI plugin's checks (Ruff, ESLint, Jest, Django tests i
 # Tests and checks
 
 From the repo root, with the dev stack up (`dev/webodm.sh ps`; start it with `dev/webodm.sh up`). The default
-stack is WebODM 4.0.0 (`tw-webapp`, :8005); before a merge, the Django tests also run on 3.3.2
+stack is WebODM 4.1.0 (`tw-webapp`, :8005); before a merge, the Django tests also run on 3.3.2
 (`TW_WEBODM=3.3.2 dev/webodm.sh up`, `tw3-webapp`, :8006).
 
 1. **Ruff** (Python 3.9 syntax, the oldest WebODM's, and lint): `.venv/bin/ruff check .`

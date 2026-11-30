@@ -8,16 +8,16 @@ description: Check a release of the TweakUI plugin before merging its release/X.
 On the `release/X.Y.Z` branch, with the version in `tweakui/manifest.json`, `CHANGELOG.md` and `README.md` updated
 and committed.
 
-1. **The tests** (the `test` skill), including WebODM's `app.tests.test_plugins`, on 4.0.0 and 3.3.2.
+1. **The tests** (the `test` skill), including WebODM's `app.tests.test_plugins`, on 4.1.0 and 3.3.2.
    **The selector check** on each stack: `TW_USER=... TW_PASSWORD=... npm run selector-check` (and `TW_BASE=
    http://localhost:8006` for 3.3.2). Every selector found, exit 0 (`ortho_export.dsm` needs a task with a Surface
    Model on that stack); a missing one means that feature's script needs updating for that WebODM, and a CHANGED Leaflet that `map_tiles.js`'s overrides need checking. Run it too when WebODM releases a new version, against a stack of that version.
 2. **The zip:** `dev/package.sh`. Check its listing: one root folder `tweakui/` with `manifest.json`, `plugin.py`,
    `LICENSE`; no `tests/`, `public/__tests__/`, `node_modules` or `__pycache__`. Note the sha256.
 3. **WebODM without the mounted plugin:** `TW_PLUGIN_DIR=<an empty folder in the scratchpad> dev/webodm.sh up
-   --force-recreate webapp worker` (4.0.0), and wait for http://localhost:8005 to answer. TweakUI's changes are gone.
+   --force-recreate webapp worker` (4.1.0), and wait for http://localhost:8005 to answer. TweakUI's changes are gone.
    WebODM logs "Cleaned [tweakui] plugin from database": only its row in the plugin list, not its data stores
-   (users' settings and themes are kept). Ask the user first: this restarts their 4.0.0 stack.
+   (users' settings and themes are kept). Ask the user first: this restarts their 4.1.0 stack.
    If `/webodm/app/media/plugins/tweakui` exists (the mounted copy's Tile Cache keeps its tiles there), the upload
    is refused ("already exist"): WebODM installs an uploaded plugin in that folder. Move it aside in `tw-webapp`
    (`mv /webodm/app/media/plugins/tweakui /webodm/app/media/tweakui-tilecache-aside`) and back after step 6.

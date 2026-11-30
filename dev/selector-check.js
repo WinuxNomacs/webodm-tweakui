@@ -1,6 +1,6 @@
 // Checks a WebODM for the elements TweakUI's scripts rely on (the SELECTORS list at the top of each script in
 // tweakui/public/), so a new WebODM version is checked against the lists rather than by reading every script:
-// `TW_USER=... TW_PASSWORD=... npm run selector-check`, by default against the 4.0.0 dev server
+// `TW_USER=... TW_PASSWORD=... npm run selector-check`, by default against the 4.1.0 dev server
 // (TW_BASE=http://localhost:8005). It opens the Dashboard, a task's panel and its Task Options dialog, the task's 2D map
 // and its 3D view, and lists each selector it finds or not, by script and name; it exits with 1 when one is missing.
 // On the map it also compares WebODM's Leaflet with the version map_tiles.js is written for (its LEAFLET), which
@@ -22,7 +22,7 @@ const IMAGES = process.env.TW_IMAGES || path.join(__dirname, "..", "ignored", "W
 // and no entry here fails the check, so a new script's list is not left out
 const WHERE = {
     core: {page: "dashboard"},
-    main: {page: "dashboard", admin: ["adminTheme"]},
+    main: {page: "dashboard", admin: ["adminApplication"]},
     nav_pane: {page: "dashboard"},
     task_controls: {page: "task", className: ["open"]},
     task_details: {page: "task", within: {rows: "table"}},

@@ -4,9 +4,10 @@
 
 ![Administration > TweakUI with Available to Users](../tweakui/public/previews/admin.webp)
 
-Superusers choose here which of TweakUI's features users may have and which themes every user is given. TweakUI
-adds the link after Administration > Theme in the side menu. Other staff don't see it, and the page and its API refuse
-them. The page has two sections: [Available to Users](#available-to-users) and
+Superusers choose here which of TweakUI's features users may have and which themes every user is given. Its link
+is **TweakUI**, last in the side menu's Administration list (after Application). On WebODM 4.1.0 and later, WebODM
+lists it there, and the cog beside TweakUI in Administration > Plugins opens it too; on earlier versions TweakUI adds
+the link itself. Other staff don't see it, and the page and its API refuse them. The page has two sections: [Available to Users](#available-to-users) and
 [Published Themes](#published-themes).
 
 ### Available to Users

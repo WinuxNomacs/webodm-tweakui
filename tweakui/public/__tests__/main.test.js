@@ -155,28 +155,51 @@ describe("the Storage and Performance views in the side menu", () => {
 describe("Administration > TweakUI in the side menu", () => {
     afterEach(() => { delete window.TweakUI; delete window.jQuery; window.history.replaceState(null, "", "/"); });
 
-    const admin = () => sideMenu('<li><a href="#">Administration<span class="fa arrow"></span></a><ul class="nav nav-second-level">' +
+    // WebODM's Administration list; plugins' items after Application on 4.1.0 and later (theirs: WebODM's own link)
+    const admin = (theirs = "") => sideMenu('<li><a href="#">Administration<span class="fa arrow"></span></a><ul class="nav nav-second-level">' +
         '<li><a href="/admin/app/setting/1/change/">Brand</a></li><li><a href="/admin/app/theme/1/change/">Theme</a></li>' +
-        '<li><a href="/admin/app/plugin/">Plugins</a></li></ul></li>');
+        '<li><a href="/admin/app/plugin/">Plugins</a></li><li><a href="/admin/app/">Application</a></li>' + theirs + '</ul></li>');
+    const webodmLink = '<li><a href="/plugins/tweakui/admin/"><i class="fa fa-sliders-h fa-fw"></i> TweakUI</a></li>';
     const adminItems = () => Array.from(document.querySelectorAll(".nav-second-level > li")).map(li => li.textContent.trim());
 
-    test("a superuser gets one link right after Theme, once", () => {
+    test("before WebODM 4.1.0, a superuser gets one link, last after Application, once", () => {
         window.TweakUI = {settings: {}, superuser: true};
         admin();
         run();
-        expect(adminItems()).toEqual(["Brand", "Theme", "TweakUI", "Plugins"]);
+        expect(adminItems()).toEqual(["Brand", "Theme", "Plugins", "Application", "TweakUI"]);
         const link = document.querySelector('a[href="/plugins/tweakui/admin/"]');
         expect(link.querySelector("i").className).toBe("fa fa-sliders-h fa-fw");
         expect(link.classList.contains("active")).toBe(false);
         run();
-        expect(adminItems().length).toBe(4);
+        expect(adminItems().length).toBe(5);
+    });
+
+    test("on WebODM 4.1.0 and later, WebODM's own link is kept and no second one added", () => {
+        window.TweakUI = {settings: {}, superuser: true};
+        admin(webodmLink);
+        run();
+        expect(adminItems()).toEqual(["Brand", "Theme", "Plugins", "Application", "TweakUI"]);
+    });
+
+    test("on the page itself, WebODM's own link is made active and Administration open, once", () => {
+        window.TweakUI = {settings: {}, superuser: true};
+        window.history.replaceState(null, "", "/plugins/tweakui/admin/");
+        window.jQuery = () => ({data: name => name === "metisMenu" ? {} : undefined});
+        admin(webodmLink);
+        run();
+        run();
+        expect(adminItems().length).toBe(5);
+        expect(document.querySelector('a[href="/plugins/tweakui/admin/"]').className).toBe("active");
+        const list = document.querySelector(".nav-second-level");
+        expect(list.parentNode.classList.contains("active")).toBe(true);
+        expect(list.className).toBe("nav nav-second-level collapse in");
     });
 
     test("other users, staff included, get no link", () => {
         window.TweakUI = {settings: {}};
         admin();
         run();
-        expect(adminItems()).toEqual(["Brand", "Theme", "Plugins"]);
+        expect(adminItems()).toEqual(["Brand", "Theme", "Plugins", "Application"]);
     });
 
     test("on the page itself, the link is active and Administration open", () => {

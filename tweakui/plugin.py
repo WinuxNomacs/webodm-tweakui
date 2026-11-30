@@ -11,9 +11,27 @@ from .api import (AccessView, CachedTiles, ExportManyView, ExportView, FramesVie
                   ThemesView, ThemeView, TileVersionView, settings_script)
 
 
+ADMIN_ICON = "fa fa-sliders-h fa-fw"
+
+
 class Plugin(PluginBase):
     def main_menu(self):
         return [Menu(_("TweakUI"), self.public_url(""), "fa fa-sliders-h fa-fw")]
+
+    # Administration > TweakUI, for superusers: WebODM 4.1.0 and later list it last in Administration and give TweakUI
+    # a cog in Administration > Plugins. Before 4.1.0 neither is called (Menu has no admin_only there) and main.js
+    # adds the link instead
+    def admin_menu(self):
+        try:
+            return [Menu(_("TweakUI"), self.admin_url(), ADMIN_ICON, admin_only=True)]
+        except TypeError:
+            return []
+
+    def settings_button_url(self):
+        return self.admin_url()
+
+    def admin_url(self):
+        return self.public_url("admin/")
 
     # On every WebODM page (base.html), in this order (features.py): paths are relative to public/, except
     # settings.js, which is a view (app_mount_points come before public/); so is theme.css. Every feature's script is
@@ -69,8 +87,8 @@ class Plugin(PluginBase):
                 "withheld": access.is_withheld(request.user, "performance_view"),
             }, status=403 if access.is_withheld(request.user, "performance_view") else 200)
 
-        # Administration > TweakUI, for superusers only (main.js adds the link): which features users may have
-        # (access.py) and the published themes
+        # Administration > TweakUI, for superusers only (admin_menu, or main.js before WebODM 4.1.0): which features
+        # users may have (access.py) and the published themes
         @login_required
         def admin_page(request):
             if not request.user.is_superuser:
