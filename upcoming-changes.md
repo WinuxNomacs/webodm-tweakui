@@ -3,9 +3,19 @@
 ## Phases (current and upcoming)
 
 **Up next**
-- Nothing planned.
+- **Advanced Orthophoto Export, phase 1: the export engine** (asked in chat, 2026-11-30; decided) — the server
+  side: an orthophoto (whole, or the area of a GeoJSON shape) at a chosen resolution, CRS and format, as a WebODM
+  worker job. See "Orthophoto Export".
 
 **Then**
+- **Advanced Orthophoto Export, phase 2: the Export dialog from Download Assets** — an "Orthophoto (Downscaled)"
+  entry in the Download Assets menu (the dashboard's task panel and the map) opens TweakUI's Export dialog for the
+  whole orthophoto.
+- **Advanced Orthophoto Export, phase 3: the 2D map's Export control** — a control on the 2D map: draw a
+  rectangle, circle or polygon, or take the whole orthophoto, and export it through the same dialog; several
+  overlapping tasks exported together.
+- **Advanced Orthophoto Export, phase 4: more layers** — the DSM, DTM and Plant Health in the dialog and the map
+  control.
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
 
 **Later**
@@ -1020,6 +1030,91 @@
   - Checked: Ruff, ESLint, Jest 1; Django `test_tweakui` (4) and `app.tests.test_plugins` (5) on 4.0.0 and
     3.3.2; headless browser on :8005 and :8006 (welcome page, no account yet): `main.js`/`main.css` load, `html.tweakui` set.
   - Checkouts: `ignored/WebODM` at `v4.0.0` (was `master`), worktree `ignored/WebODM-3.3.2`, `ignored/WebODM-Docs`.
+
+
+
+## Orthophoto Export (asked in chat, 2026-11-30)
+
+**The request.** Export orthophotos downscaled for CAD (AutoCAD, Civil 3D) and GIS (QGIS and others), from a menu
+entry for the whole orthophoto and from a control on the 2D map that also exports a drawn area (rectangle, circle,
+polygon): the area at full size raw, or in any supported format downscaled; the control offers the whole
+orthophoto too, with the same options as the menu.
+
+**What WebODM does today** (read in both checkouts, 2026-11-30; same in 3.3.2 and 4.0.0):
+- Download Assets > Orthophoto and the map's layer panel open `ExportAssetPanel.jsx`, which posts to
+  `/api/projects/{p}/tasks/{t}/orthophoto/export` (`app/api/tiler.py` `Export`); a Celery job runs
+  `app/raster_utils.py` `export_raster` (rasterio, then `gdalwarp`/`gdal_translate` to reproject).
+- Formats: GeoTIFF (Raw: all bands, the file itself when nothing changes), GeoTIFF (RGB: 8-bit RGBA,
+  JPEG-compressed, tiled, BigTIFF if safer), JPEG (RGB, quality 90, refused above 65,000 px a side), PNG (RGBA), KMZ
+  (GDAL's KML super-overlay). Options: the CRS (the task's, 4326, 3857, custom EPSG or PROJ); the task's crop is
+  applied. Other downloads: MBTiles, XYZ tiles zip, cutline GeoPackage.
+- No resolution option for rasters: the API reads a `resample` value but only point-cloud exports use it.
+- JPEG and PNG exports lose their georeferencing: tested `export_raster` in a throwaway, network-less container of
+  the pinned 4.0.0 image on a synthetic raster: the georeferencing went only to a `.aux.xml` sidecar (no world
+  file), `/api/workers/get/` (`app/api/workers.py` `GetTaskResult`) serves only the main file, and without the
+  sidecar `gdalinfo` finds no georeferencing.
+- The orthophoto is stored as a COG with overviews (`app/cogeo.py`), so a downscaled read is cheap (GDAL uses the
+  overviews when downsampling: GDAL's documented behaviour, not timed here).
+- No plugin hook for the export panel or the Download Assets menu; the 2D map (Leaflet 1.3.1) has no drawing tool
+  of its own (Measure's polygons stay inside that plugin).
+- Not checked yet: CAD's handling of BigTIFF, JPEG-compressed TIFF and an alpha band (training knowledge says
+  Civil 3D and Map 3D place images from GeoTIFF tags or a world file and plain AutoCAD ignores georeferencing; to
+  be tried by the user); whether WebODM cleans `MEDIA_TMP`; whether WebODM's Windows app has the GDAL tools on
+  `PATH` for a plugin's worker job.
+
+**Design.**
+- *Setting*: one tweak in `features.py`, off by default, in the 2D Map category, "Advanced Orthophoto
+  Export"; scripts `export_dialog.js` (the dialog, shared) and the entry points.
+- *Engine* (phase 1): `api_mount_points` `export/<project>/<task>`: GET gives the dialog the orthophoto's native
+  resolution, pixel size, CRS and its units, band count; POST checks the inputs (task access as WebODM's own, the
+  area as GeoJSON in EPSG:4326, resolution, EPSG, format, background, size limits: JPEG's 65,000 px, a cap on the
+  output) and starts `run_function_async(..., with_progress=True)`, returning the `celery_task_id`; the browser
+  uses WebODM's `/api/workers/check/` and `/api/workers/get/` (`PluginsAPI.Workers`) for progress and the download.
+  The worker function (self-contained: its imports inside, `run_function_async` sends its source): `gdalwarp` to a
+  VRT (`-t_srs`, `-tr`, `-r average`, the task's crop and the drawn area as cutlines, `-crop_to_cutline` for an
+  area), then `gdal_translate` with the format's creation options (`WORLDFILE=YES` for JPEG and PNG, zipped with
+  the world file and a `.prj`), returning `{'file': path}`. The task's crop is a GEOS geometry in 3.3.2 and
+  GeoJSON in 4.0.0: both handled. GDAL CLI, not WebODM's `export_raster` (an internal, its signature differs by
+  version). `workers/get` serves a result to anyone with its job id (WebODM's design, a random UUID): noted, kept.
+- *Export dialog* (phase 2): styled like WebODM's export panel, theme variables only: what is exported (the whole
+  orthophoto, or the drawn area with its size), resolution (with the resulting pixels and an estimated size),
+  CRS (the task's or a custom EPSG: US Civil 3D drawings are often in State Plane ftUS), format, background (white
+  or transparent), progress with Cancel, errors in the dialog, callbacks in `TweakUI.guard`. Entry point: an
+  "Orthophoto (Downscaled)" item in the Download Assets menu (its elements in `SELECTORS`, its pages in
+  `selector-check`'s `WHERE`).
+- *2D map control* (phase 3): an Export button among the map's controls (movable with Movable Controls): Whole
+  Orthophoto, Rectangle, Circle, Polygon; drawing in vanilla Leaflet (no library); a drawn shape can be moved,
+  resized or redrawn, and Export opens the same dialog with it. A circle is cut as a polygon; outside it is the
+  background colour or transparent, the output its bounding box.
+- *Failures and tests*: Django on both stacks: the worker function on a synthetic raster (size, CRS, world file
+  values, an area's bounds), the API's checks and access refusals, and each failure made to happen (no orthophoto,
+  a bad EPSG, a too-large request, a non-RGB orthophoto, an area outside the orthophoto, a GDAL tool failing via a
+  fake on `PATH`); Jest: the dialog's arithmetic and checks, the menu item, drawing; live on 4.0.0, 3.3.2 and the
+  Windows app; QGIS for placement; Civil 3D by the user.
+- Each phase updates its docs page (2D Map), the README line, a screenshot and the changelog on its branch.
+
+**Decisions** (the user, 2026-11-30):
+1. Entry point: the Download Assets menu.
+2. Resolution, three ways: ground resolution in the CRS's units (cm/px or ft/px) as the main field, with 1x, 2x,
+   4x, 8x, 16x buttons; a percentage of the native size; the longest side in pixels. Each shows the resulting
+   pixels and estimated size; full size is 1x / 100%.
+3. Formats, all of: GeoTIFF (Raw: all bands, original values), GeoTIFF (CAD: RGB 8-bit, DEFLATE, no BigTIFF, alpha
+   optional), JPEG and PNG each zipped with its world file and `.prj`, KMZ; a drawn area's boundary as DXF and
+   GeoJSON beside the image.
+4. Layers: the orthophoto in phases 1 to 3; the DSM, DTM and Plant Health a later phase.
+5. No WebODM pull request: WebODM's maintainer plans their own change to exports; when it lands, this feature is
+   reviewed against it.
+6. A drawn area is gone on leaving the map page; nothing is stored.
+7. Several tasks: the top visible task under the area by default, with a picker to add the other tasks the area
+   overlaps (and, once layers come, their DSM and DTM), exported together in one zip: one file per task (and
+   layer), same area.
+8. The setting: "Advanced Orthophoto Export", one checkbox in the 2D Map category for both the menu entry and the
+   map control.
+- The map control draws rectangles, circles and polygons and also exports the whole orthophoto (the request).
+
+**To settle when phase 3 is planned** (proposed 2026-11-30): the files of one multi-task export share the output
+CRS and are snapped to one pixel grid and extent so they overlay exactly (in CAD too); the picker also lists the
+tasks shown through Ortho Overlays; a task the area misses is left out with a note in the zip.
 
 
 
