@@ -515,3 +515,25 @@ html.tweakui-dragging, html.tweakui-dragging * { user-select: none; }
 @media (max-width: 767px) {
     .tweakui-presets { display: block; }
 }
+
+/* Advanced Orthophoto Export (ortho_export.js): WebODM's FormDialog markup with its colours; here only the layout of
+   the size, CRS and format rows, the result line and the question asked when it is closed during an export. */
+.tweakui-export [hidden] { display: none !important; }
+.tweakui-export .tweakui-export-subtitle { margin-top: 2px; opacity: 0.75; overflow-wrap: anywhere; }
+.tweakui-export .tweakui-export-about { margin: 0 0 12px; }
+.tweakui-export .tweakui-export-row .control-label { padding-top: 5px; }
+.tweakui-export .tweakui-export-value { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.tweakui-export .tweakui-export-value input { width: 140px; }
+.tweakui-export .tweakui-export-presets { display: flex; flex-wrap: wrap; margin-top: 6px; }
+.tweakui-export .tweakui-export-epsg { width: 140px; margin-top: 6px; }
+.tweakui-export .tweakui-export-hint { margin: 4px 0 0; font-size: 90%; opacity: 0.8; }
+.tweakui-export .tweakui-export-result { margin: 4px 0 0; overflow-wrap: anywhere; }
+.tweakui-export .tweakui-export-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.tweakui-export .tweakui-export-ask .btn + .btn { margin-left: 0; }
+.tweakui-export .tweakui-export-question { font-weight: bold; }
+@media (max-width: 767px) {
+    .tweakui-export .btn, .tweakui-export .form-control { min-height: 44px; }
+    .tweakui-export .tweakui-export-modes { display: flex; }
+    .tweakui-export .tweakui-export-modes .btn { flex: 1 1 auto; }
+    .tweakui-export .tweakui-export-value input, .tweakui-export .tweakui-export-epsg { width: 100%; }
+}

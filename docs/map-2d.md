@@ -204,3 +204,50 @@ most on a phone or a high-resolution screen, where every view needs about three 
 
 It can also help on a slow or unreliable connection to the server: the tiles of the levels a zoom passes through are
 never asked for, so the connection carries only the tiles of the view you stop at.
+
+## Export > Advanced Orthophoto Export
+
+Off by default.
+
+![The Export dialog over the Dashboard, with the size, CRS, format and background chosen and the file's size and name shown](../tweakui/public/previews/ortho-export.webp)
+
+Export a task's orthophoto smaller than full size, in another coordinate system, or in a format CAD and GIS
+programs read directly. An **Orthophoto (Advanced)** item, right after Orthophoto in WebODM's Download menu, opens
+the Export dialog. The menu is in three places: a task's row on the Dashboard (Download), a task's popup on the 2D
+map (click the orthophoto, then the download button), and the 3D view (the download button at the bottom).
+
+- **Size**, three ways:
+  - **Resolution**: how much ground one pixel covers, in the coordinate system's units (cm/px or m/px for metres,
+    ft/px for feet). **Full**, **2x**, **4x**, **8x** and **16x** fill it in: 4x is a quarter of the width and
+    height, a sixteenth of the pixels.
+  - **Percent** of full size: 100% is full size.
+  - **Longest Side** in pixels, for a drawing sheet or a screen.
+- **CRS**: the task's own, Lat/Lon (EPSG:4326), Web Mercator (EPSG:3857), or any EPSG code you type, such as a US
+  State Plane zone in feet for a Civil 3D drawing. The resolution follows the CRS's units.
+- **Format**:
+  - **GeoTIFF (Raw)**: every band at its original values (multispectral, thermal, the alpha band), for GIS
+    programs such as QGIS, ArcGIS or Global Mapper.
+  - **GeoTIFF (CAD)**: red, green and blue in a plain TIFF that AutoCAD Map 3D and Civil 3D can place from its
+    georeferencing: no BigTIFF (so at most 4 GB), DEFLATE compression, stored in strips.
+  - **JPEG + World File** and **PNG + World File**: a zip with the image, its world file (`.jgw` or `.pgw`) and a
+    `.prj` with the coordinate system, and GDAL's `.aux.xml`, from which QGIS reads the coordinate system. A
+    program that reads world files places the image without the rest. JPEG is at most 65,000 px a side.
+  - **KMZ**: for Google Earth, always in latitude and longitude whatever the CRS.
+- **Background**: white or transparent around the orthophoto, for GeoTIFF (CAD), PNG and KMZ (JPEG is always
+  white, GeoTIFF (Raw) keeps the orthophoto's own alpha band).
+
+Below the choices, the dialog shows the size in pixels, about how large it is before compression, and the file's
+name (with the resolution in it, such as `TestRGB-orthophoto-4cm.tif`). When an export can't be made, it says why
+there instead (too large for JPEG, finer than the orthophoto's own resolution), and Download waits until it can.
+
+An orthophoto without red, green and blue bands (multispectral, thermal) can only be exported as GeoTIFF (Raw). A
+task cropped in WebODM is exported cut to its crop.
+
+**Download** has WebODM's server make the file (the dialog shows its progress), then downloads it as WebODM's own
+export does. When nothing would change (full size, the task's CRS, GeoTIFF (Raw), no crop), you get the task's
+orthophoto itself at once. Closing the dialog during an export asks first, and **Stop** cancels it on the server;
+leaving the page cancels it too. Your last choices are remembered in this browser for next time.
+
+Smaller exports are quick: the server reads the orthophoto's lower-resolution copies, which WebODM keeps inside it.
+Downscaling averages pixels; full size keeps them as they are, on the orthophoto's own pixel grid, so exports of the
+same task line up.

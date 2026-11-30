@@ -306,6 +306,19 @@ const SHOTS = [
         },
     },
     {
+        // The Export dialog over the Dashboard, opened from the task's Download Assets menu, its size and file name
+        // shown (a dry run: nothing is exported). Its choices are this browser's: a fresh profile has the defaults
+        name: "ortho-export", settings: {ortho_export: true, expand_task_controls: false},
+        async run(s) {
+            await s.openTask();
+            await s.page.click(".expanded-panel .asset-download-buttons .dropdown-toggle");
+            await s.page.click(".expanded-panel .tweakui-ortho-export-entry a");
+            await s.page.waitForSelector(".tweakui-export .tweakui-export-result:has-text('px, about')", {timeout: 15000});
+            await s.page.waitForTimeout(600);
+            return ".tweakui-export .modal-dialog";
+        },
+    },
+    {
         name: "zoom-override-2d", settings: {zoom_override_2d: false},
         async run(s) {
             const shots = [];

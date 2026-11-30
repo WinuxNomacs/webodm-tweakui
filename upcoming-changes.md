@@ -3,9 +3,10 @@
 ## Phases (current and upcoming)
 
 **Up next**
-- **Advanced Orthophoto Export, phase 2: the Export dialog from Download Assets** (planned 2026-11-30) — an entry
-  in WebODM's Download Assets menu opens TweakUI's Export dialog for the whole orthophoto. Gives the setting its
-  label, docs, screenshot and changelog line. See "Phase 2: the Export dialog from Download Assets".
+- **Advanced Orthophoto Export on WebODM's Windows app** — a check, when the user runs the app: upgrade TweakUI from
+  a new zip (`release-check` skill), the user restarts WebODM (phases 1 and 2 add Python), then export each format
+  from the dialog: whether a plugin's worker job finds the GDAL tools there (`gdalwarp`, `gdal_translate`,
+  `ogr2ogr` on `PATH`). The app wasn't running when phase 2 was built (2026-11-30).
 
 **Then**
 - **Advanced Orthophoto Export, phase 3: the 2D map's Export control** — a control on the 2D map: draw a
@@ -32,6 +33,11 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **Advanced Orthophoto Export, phase 2: the Export dialog from Download Assets** (2026-11-30) — branch
+  `ortho-export-dialog`: `tweakui/public/ortho_export.js` (the menu entry and the dialog), its layout in
+  `main.css`, the setting's label and text in `features.py` (2D Map > Export), `export.py`'s `deadline` and `name`;
+  tests `__tests__/ortho_export.test.js` (25) and `TestOrthophotoExport`; screenshot `ortho-export`, the 2D Map docs
+  page's section, README, CHANGELOG (Unreleased), `selector-check`'s `WHERE`. See "Phase 2", "Built".
 - **Advanced Orthophoto Export, phase 1: the export engine** (asked in chat, 2026-11-30) — branch
   `ortho-export-engine`: `tweakui/export.py` (describe, plan, start, and `make`, the worker job), `api.ExportView`
   (`/api/plugins/tweakui/export/<project>/<task>`), the `ortho_export` setting (no label yet) in `features.py`;
@@ -1242,7 +1248,7 @@ job folder in `MEDIA_TMP`:
 - Not checked: WebODM's Windows app (the GDAL tools on `PATH` for a plugin's worker job): with phase 2, which has
   something to click there.
 
-### Phase 2: the Export dialog from Download Assets (planned 2026-11-30)
+### Phase 2: the Export dialog from Download Assets (planned 2026-11-30) — done
 
 Branch `ortho-export-dialog`. A page script, `ortho_export.js`, adds an entry to WebODM's Download Assets menu and
 opens TweakUI's Export dialog, which drives phase 1's API.
@@ -1323,6 +1329,19 @@ download of each format; WebODM's own export dialog still opens from the same me
 upgraded, the user restarts WebODM for phase 1's Python): the GDAL tools for a plugin's worker job. Screenshot
 `ortho-export` (`dev/screenshots.js`), the 2D Map docs page's section, the README line, `CHANGELOG.md`'s Unreleased
 section; `selector-check`'s `WHERE` for `ortho_export`.
+
+**Built** (2026-11-30), with what changed from the plan:
+- The Download button shows WebODM's spinner while exporting, as WebODM's own does.
+- Checked: Ruff, ESLint, Jest (447, 25 new), Django on 4.0.0 and 3.3.2; `selector-check` (both selectors found);
+  live in headless Chromium on 4.0.0 (TestRGB) and 3.3.2 (a "Live check export" task imported from it, deleted
+  afterwards): the entry right after Orthophoto in the Dashboard's, the 2D map popup's and the 3D view's menus; each
+  format downloaded for real at 8x; the choices remembered; Percent, Longest Side, EPSG:3435 (US ft/px, its presets
+  in its units); a refusal (finer than full size) disabling Download; closing during an export asking first, Keep
+  Exporting, then Escape and Stop (the worker logged the job cancelled, its folder removed); WebODM's own export
+  dialog still opening from the menu; phone width (no sideways scroll), the dark theme. Console: only livereload's
+  refused port, the refused dry run's 400, and on 3.3.2 the 3D view's 404s for the imported task's missing point
+  cloud (WebODM's).
+- Not checked: WebODM's Windows app (not running): under Up next.
 
 **Decisions** (the user, 2026-11-30):
 1. The menu entry is "Orthophoto (Advanced)", after WebODM's Orthophoto item (as its "Orthophoto (MBTiles)" and

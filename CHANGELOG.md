@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### 2D Map
+
+- **Advanced Orthophoto Export** (Export group): an Orthophoto (Advanced) item in the Download menu (a task's row on
+  the Dashboard, its popup on the 2D map, the 3D view) opens an Export dialog: the orthophoto at a chosen resolution,
+  percent or longest side, in the task's CRS or any EPSG code, as GeoTIFF (Raw), GeoTIFF for CAD (plain TIFF, no
+  BigTIFF), JPEG or PNG zipped with its world file and `.prj`, or KMZ, on white or transparent. The size and file
+  name show before downloading; WebODM's server makes the file, with progress, and closing the dialog during an
+  export asks first. Off by default.
+
 ## 1.1.0 (2026-11-12)
 
 Runs on WebODM 3.3.2 and later (tested on 3.3.2 and 4.0.0). Settings renamed in this release keep what you had
