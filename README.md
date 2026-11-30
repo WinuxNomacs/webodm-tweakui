@@ -36,7 +36,8 @@ Every feature is off until you turn it on, except the theme menu.
   or coordinates (Map Search), and a faster map: tiles kept on the server once drawn and reused by the browser (Tile
   Cache), tiles loaded beyond the view's edges and kept after they leave it (Preload Tile Panning, Keep
   More Tiles), a quicker fade-in (Fade-in Speed), and fewer tile requests while zooming, for a slow connection
-  (Fewer Tile Requests).
+  (Fewer Tile Requests); and orthophoto exports for CAD and GIS: smaller, in another CRS, as a GeoTIFF for CAD or a
+  JPEG or PNG with its world file (Advanced Orthophoto Export).
 - [**3D Map**](https://winuxnomacs.github.io/webodm-tweakui/map-3d): Source Frames on the model, and a mouse wheel
   that zooms toward what is under the pointer (Zoom to Pointer), as far a notch as you choose (Zoom Sensitivity).
 - [**Storage**](https://winuxnomacs.github.io/webodm-tweakui/storage): how much of your quota each project and task

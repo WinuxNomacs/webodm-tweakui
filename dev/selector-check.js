@@ -30,6 +30,7 @@ const WHERE = {
     preset_menu: {page: "taskOptions"},
     movable_controls: {page: "map", within: {titles: "control"}},
     source_frames: {page: "map", pages: {modelView: "model"}},
+    ortho_export: {page: "task"},
     pick3d: {page: "model"},
     units_menu: {page: "map"},
 };

@@ -36,6 +36,9 @@ MAX_SCALE = 1000
 # A GDAL run's deadline: this, plus a second for each PIXELS_PER_SECOND of output (only to stop a hung tool)
 DEADLINE_BASE = 600
 PIXELS_PER_SECOND = 250000
+# How long the Export dialog waits on a job beyond its deadline (the worker's queue) before it gives up on it (a
+# restarted worker loses a job, and WebODM's check then never says it's ready)
+QUEUE_ALLOWANCE = 300
 UNITS_NAMES = {"m": "metres", "ftUS": "US survey feet", "ft": "feet", "deg": "degrees"}
 
 
@@ -131,11 +134,12 @@ def _rgb_bands(bands):
 
 
 def describe(task):
-    """GET: the orthophoto's size, resolution, CRS and bands, and whether the RGB formats can take it"""
+    """GET: the task's name, the orthophoto's size, resolution, CRS and bands, and whether the RGB formats can take
+    it"""
     _path, ds, srs = _open(task)
     gt = ds.GetGeoTransform()
     bands = _bands(ds)
-    return {"width": ds.RasterXSize, "height": ds.RasterYSize, "resolution": abs(gt[1]),
+    return {"name": task.name or "", "width": ds.RasterXSize, "height": ds.RasterYSize, "resolution": abs(gt[1]),
             "resolution_y": abs(gt[5]), "crs": _crs(srs),
             "bands": bands, "rgb": _rgb_bands(bands) is not None, "crop": task.crop is not None,
             "formats": list(FORMATS), "rgb_formats": list(RGB_FORMATS)}
@@ -415,14 +419,16 @@ def summary(p):
 
 
 def start(task, p):
-    """Starts the job: {celery_task_id, filename}; or, when nothing would change, {url, filename} to WebODM's own
-    download of the orthophoto, as WebODM's export does"""
+    """Starts the job: {celery_task_id, filename, deadline} (deadline: how many seconds the dialog waits on it);
+    or, when nothing would change, {url, filename} to WebODM's own download of the orthophoto, as WebODM's export
+    does"""
     if p["unchanged"]:
         return {"url": "/api/projects/%s/tasks/%s/download/orthophoto.tif" % (task.project_id, task.id),
                 "filename": p["filename"]}
     from app.plugins.worker import run_function_async
     result = run_function_async(make, p["job"], with_progress=True, with_cancel=True)
-    return {"celery_task_id": result.task_id, "filename": p["filename"]}
+    return {"celery_task_id": result.task_id, "filename": p["filename"],
+            "deadline": p["job"]["deadline"] + QUEUE_ALLOWANCE}
 
 
 def make(job, progress_callback=None, should_cancel=None):

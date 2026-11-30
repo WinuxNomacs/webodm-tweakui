@@ -2569,6 +2569,7 @@ class TestOrthophotoExport(TweakUITestCase):
 
     def test_get_describes_the_orthophoto(self):
         res = self.client.get(self.url).json()
+        self.assertEqual(res["name"], "Field 7")
         self.assertEqual((res["width"], res["height"]), (212, 212))
         self.assertAlmostEqual(res["resolution"], abs(self.gt[1]))
         self.assertAlmostEqual(res["resolution_y"], abs(self.gt[5]))
@@ -2686,7 +2687,8 @@ class TestOrthophotoExport(TweakUITestCase):
             run.return_value.task_id = "job-1"
             res = self.post({"scale": 2, "format": "png"})
             self.assertEqual(res.status_code, status.HTTP_200_OK, res.content[:300])
-            self.assertEqual(res.json(), {"celery_task_id": "job-1", "filename": "Field-7-orthophoto-1m.zip"})
+            self.assertEqual(res.json(), {"celery_task_id": "job-1", "filename": "Field-7-orthophoto-1m.zip",
+                                          "deadline": export.DEADLINE_BASE + export.QUEUE_ALLOWANCE})
             args, kwargs = run.call_args
             self.assertIs(args[0], export.make)
             self.assertEqual(args[1]["format"], "png")

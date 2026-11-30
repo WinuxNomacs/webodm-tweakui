@@ -265,10 +265,20 @@ CATEGORIES = [
                            "for the tiles you stop at."),
                     scripts=["map_tiles.js"]),
         ]),
-    ], settings=[
-        # Advanced Orthophoto Export (export.py, api.ExportView): the API answers only a user who has it on. No label
-        # until its Export dialog comes (it has no control on the settings page meanwhile)
-        Setting("ortho_export", False),
+        Group(_("Export"), [
+            # ortho_export.js, the Export dialog; export.py and api.ExportView make the file on WebODM's worker (the
+            # API answers only a user who has it on)
+            Setting("ortho_export", False, _("Advanced Orthophoto Export"),
+                    _("Export an orthophoto smaller, in another CRS, or as a GeoTIFF for CAD, a JPEG or PNG with its "
+                      "world file, or a KMZ."),
+                    more=_("An Orthophoto (Advanced) item in Download Assets (a task's row on the Dashboard, its "
+                           "popup on the 2D map, the 3D view) opens it. Choose the size as a resolution, a percent "
+                           "of full size or the longest side in pixels; the CRS; the format; and white or "
+                           "transparent around it. The size and the file's name show before you download. WebODM's "
+                           "server makes the file, and the export stops if you close the window. Your last choices "
+                           "are remembered in this browser."),
+                    preview="ortho-export", scripts=["ortho_export.js"]),
+        ]),
     ]),
     Category("map3d", _("3D Map"), "fa fa-cube fa-fw", groups=[
         Group(_("Controls"), [
