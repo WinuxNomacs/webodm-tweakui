@@ -102,12 +102,23 @@ describe("the menu entry", () => {
     });
 
     test("appears in a menu WebODM renders later (the map's popup, the 3D view)", async () => {
+        window.TweakUI.settings = {ortho_export: true};
         document.body.innerHTML = "<div id=popup></div>";
         ox.start(document, window);
         const later = menu();
         document.body.appendChild(later.parentNode);
         await new Promise(r => setTimeout(r, 40));
         expect(document.querySelectorAll("." + ox.ENTRY).length).toBe(1);
+        // Leaving the page stops watching it
+        window.dispatchEvent(new Event("pagehide"));
+    });
+
+    test("isn't added while the setting is off", async () => {
+        window.TweakUI.settings = {ortho_export: false};
+        menu();
+        ox.start(document, window);
+        await new Promise(r => setTimeout(r, 40));
+        expect(document.querySelector("." + ox.ENTRY)).toBeNull();
     });
 
     test("reads the ids from WebODM's link only", () => {

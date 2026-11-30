@@ -9,7 +9,11 @@
     var node = typeof module === "object" && module.exports;
     var api = factory(node ? require("./core") : root.TweakUI);
     if (node) module.exports = api;
-    else if (root.document) root.TweakUI.feature(root, "ortho_export", api.start, {ready: true});
+    else if (root.document) {
+        // The dialog, for the 2D map's Export control (ortho_export_map.js, loaded next)
+        root.TweakUI.orthoExport = api;
+        root.TweakUI.feature(root, "ortho_export", api.start, {ready: true});
+    }
 })(typeof window !== "undefined" ? window : this, function (ui) {
     "use strict";
 
@@ -708,6 +712,7 @@
     }
 
     function start(doc, win) {
+        if (!ui.settingsOf(win).ortho_export) return;
         var open = function (ids) { openDialog(doc, win, ids); };
         addEntries(doc, open);
         if (!win.MutationObserver) return;
