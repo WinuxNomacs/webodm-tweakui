@@ -9,8 +9,10 @@
   `ogr2ogr` on `PATH`). The app wasn't running when phase 2 was built (2026-11-30).
 
 **Then**
-- **Advanced Orthophoto Export, phase 4: more layers** — the DSM, DTM and Plant Health in the dialog and the map
-  control.
+- **Advanced Orthophoto Export, phase 4: more layers** (planned 2026-11-30, decided) — the DSM, DTM and Plant
+  Health (Thermal for a thermal task) in the dialog and the map control, each layer its own row and format; elevation
+  as GeoTIFF, ASCII Grid or XYZ, in the CRS's unit; Download Assets entries for the DSM and DTM; the setting renamed
+  "Advanced Map Export". See "Phase 4: more layers".
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
 
 **Later**
@@ -1457,6 +1459,93 @@ any WebODM selector it needs.
   and 3.3.2 (two imported tasks, the second through Ortho Overlays, a PNG zip): every shape, handles, phone width with
   touch, no console errors but livereload; each zip's files on the same grid (GDAL geotransforms equal).
 
+
+
+### Phase 4: more layers: DSM, DTM and Plant Health (planned 2026-11-30)
+
+Branch `ortho-export-layers`. The Export dialog (from Download Assets and from the 2D map's Export control) exports
+the Surface Model (DSM), Terrain Model (DTM) and Plant Health beside the orthophoto, of the same area and tasks, in
+one zip.
+
+**Checked for this plan** (2026-11-30, both checkouts, the same in 3.3.2 and 4.0.0 unless said):
+- WebODM's own export (`app/api/tiler.py` `Export`, job `app/raster_utils.py` `export_raster`) already takes
+  `asset_type` dsm/dtm and, for Plant Health, the orthophoto with a band `expression`. Its options: `color_map`
+  (rio-tiler's maps), `hillshade` (0, 6 Normal, 18 Extruded), `rescale` (min,max), and the formats GeoTIFF (Raw),
+  GeoTIFF (RGB), JPEG, PNG, KMZ. Raw DEM: Float32 elevations; raw Plant Health: one Float32 band (nodata -9999);
+  the RGB formats paint the values with the colour map (and the hillshade for a DEM). Without a rescale it takes the
+  2nd to 98th percentile of the file it is given. Defaults for a DEM: viridis, hillshade 6 (`AssetDownloads.js`).
+  The only differences between versions are rio-tiler's import path (vendored in 4.0.0) and the crop's form, both
+  inside `export_raster`.
+- Plant Health is not a file: the map's "Plant Health" layer (shown as "Thermal" for a thermal task) is the
+  orthophoto through a formula (`app/api/formulas.py`: `algos`, `lookup_formula`, `get_auto_bands`, the same in
+  both) and a colour map; the layer's tile URL carries `formula`, `bands`, `color_map`, `hillshade` and `rescale`,
+  which WebODM's Layers panel passes to its export (`LayersControlLayer.getLayerParams`).
+- The map's type buttons: Orthophoto, Plant Health, Surface Model, Terrain Model (`MapView.jsx`), each a layer with
+  `meta.type` orthophoto / plant / dsm / dtm. Download Assets has Terrain Model (`dtm.tif`) and Surface Model
+  (`dsm.tif`) items; no Plant Health item.
+- The dev tasks have a DSM (TestRGB: Float32, 5 cm against the orthophoto's 1 cm, nodata -9999, 3 overviews) and no
+  DTM; tests make one by copying a DSM.
+- Civil 3D makes a grid surface from a GeoTIFF or an ESRI ASCII Grid (`.asc`), besides USGS DEM and ESRI Binary
+  Grid (Autodesk's help, "To Create a Grid Surface From a DEM", read 2026-11-30). Elevations are used as they are:
+  a DEM in metres placed in a drawing in feet needs its values converted.
+
+**Design** (conventional, not asked):
+- **The engine** grows a layer per part: `plan` takes `layer` (orthophoto, dsm, dtm, plant). Each part is warped to
+  its grid as now (the cut, the crop, the snapping; DEM nodata kept out of the averaging), then, for a coloured
+  format, painted by WebODM's own `export_raster` (format GeoTIFF (RGB), with the colour map, hillshade, rescale and
+  expression), so the colours are WebODM's; then the existing steps (the background, CAD TIFF, JPEG/PNG with world
+  file, KMZ). Called inside `make`, which stays self-contained (it imports WebODM's module there, as it already
+  imports WebODM's names).
+- **Plant Health raw** is the formula on the warped bands (averaged first when smaller, a small difference from
+  averaging the index; full size is exact). Its formula and bands as WebODM's (`bands: auto` resolved by
+  `get_auto_bands`).
+- **The colours match the map**: from the map, the dialog takes each layer's current formula, colour map, hillshade
+  and rescale from its tile URL; from Download Assets, WebODM's defaults (DEM viridis, hillshade 6; Plant Health
+  the first formula WebODM offers for the bands) with the rescale of the whole file (2nd to 98th percentile), so an
+  area's colours are the whole layer's, not stretched to the area. The dialog shows the colour map, the hillshade
+  (DEM) and the formula (Plant Health) as selects, set to those.
+- **Names**: `<task>-dsm[-area][-res].tif`, `-dtm`, `-plant-<formula>`; a several-layer export is one zip
+  (`<task or project>-export[-area][-res].zip`), each file named after its task and layer.
+- A ticked task without the layer (no DTM) is left out of that layer and listed in `not-exported.txt`
+  ("Field 8: no Terrain Model"), as a task the area misses is.
+
+**Failures** (beyond phases 1 to 3'): WebODM's `export_raster` missing or changed (a WebODM upgrade): the job ends
+with "WebODM's raster export isn't available: ..." and the dialog shows it; a Django test calls it on both stacks
+so a WebODM release that breaks it fails the tests. A DEM all nodata within the area (outside the surface):
+listed, not exported. A formula whose bands the orthophoto lacks: refused before Download, naming the task. A
+colour map name unknown to this WebODM: refused.
+
+**Tests.** Django: each layer raw and coloured (values: elevations kept, converted to feet when chosen, nodata kept;
+the coloured file RGB with the hillshade), Plant Health's raw index against the formula on the same pixels, a
+missing DTM listed, the grids of several layers, `export_raster` unavailable (patched) as an error. Jest: the Layers
+row, each layer's format and colour selects set from the map layer's URL or the defaults, the request. Live
+(`live-check`, both stacks): a DSM and Plant Health area from the map, the files opened with GDAL (values,
+colours, grids); screenshot `ortho-export-layers`; docs; selector check.
+
+**Decisions** (the user, 2026-11-30):
+1. **Per-layer rows**: the dialog's Layers section has a checkbox per layer (Orthophoto, Surface Model, Terrain
+   Model, Plant Health), each with its own format select and colour settings; several ticked make one zip. The layer
+   it was opened from (the map's shown layer, or the Download Assets item) starts ticked. A layer none of the ticked
+   tasks has isn't listed.
+2. **Elevation formats**: GeoTIFF (Elevation) (Float32), ESRI ASCII Grid (`.asc`, with its `.prj`) and XYZ points
+   (a text file, one `x y z` line per pixel with a value, nodata left out, zipped), besides the coloured GeoTIFF
+   (CAD), JPEG, PNG and KMZ. XYZ is large: the dry run shows its size, and a limit on points is set once measured
+   (to measure in the build, not guessed).
+3. **Elevation units follow the CRS**: values converted to the CRS's linear unit (US survey feet, international
+   feet), metres otherwise; nodata kept as nodata. The dialog says the unit ("Elevations in US survey feet"), and
+   the file records it (GeoTIFF's unit type).
+4. **Each layer its own resolution**: each layer at its own full size times the scale chosen (a typed resolution
+   no finer than the layer's own), over the same area. Within a layer, several tasks share one grid (phase 3's
+   rule), so a layer's files overlay pixel for pixel.
+5. **Download Assets**: "Surface Model (Advanced)" and "Terrain Model (Advanced)" after WebODM's Surface Model and
+   Terrain Model items, as "Orthophoto (Advanced)" follows Orthophoto; each opens the dialog with its layer ticked.
+   Plant Health is ticked in the dialog (WebODM's menu has no item for it).
+6. **The setting is renamed "Advanced Map Export"**: the settings page, the dialog's title, the docs, the README and
+   the changelog (the rename's grep, CLAUDE.md). The setting's key (`ortho_export`) stays, so saved settings keep
+   working, and the docs keep the old anchor (`export-advanced-orthophoto-export`) beside the new heading's, so links
+   keep working.
+7. **Thermal**: for a thermal task the Plant Health row is named "Thermal", as WebODM's map names it; raw values are
+   what WebODM's formula gives, coloured ones painted as on the map.
 
 
 ## Release review (asked in chat, 2026-11-12)
