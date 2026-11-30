@@ -330,6 +330,22 @@ describe("the tasks on the map", () => {
         expect(tasks[0]).toMatchObject({project: "7", name: "Field C"});
     });
 
+    test("a task's Plant Health, Surface Model and Terrain Model count, with their colours from the tile URL", () => {
+        const map = fakeMap();
+        map.layers.add(webodm("orthophoto", {id: "a", project: 7}, 13));
+        const dsm = webodm("dsm", {id: "a", project: 7}, 11);
+        dsm._url = "/api/projects/7/tasks/a/dsm/tiles/{z}/{x}/{y}.png?color_map=jet&hillshade=18&rescale=200%2C220&size=512";
+        map.layers.add(dsm);
+        const plant = webodm("plant", {id: "b", project: 7}, 24);
+        plant._url = "/tiles?formula=NDVI%20(Blue)&bands=auto&color_map=rdylgn";
+        map.layers.add(plant);
+        const tasks = om.mapTasks(map);
+        expect(tasks.map(t => [t.id, t.types])).toEqual([["b", ["plant"]], ["a", ["orthophoto", "dsm"]]]);
+        expect(tasks[1].paints).toEqual({dsm: {color_map: "jet", hillshade: 18, rescale: "200,220"}});
+        expect(tasks[0].paints.plant).toEqual({formula: "NDVI (Blue)", bands: "auto", color_map: "rdylgn"});
+        expect(om.paintOf("/tiles/{z}/{x}/{y}.png")).toEqual({});
+    });
+
     test("the dialog gets the top one under the area ticked, those it misses outside, only that project's", () => {
         const tasks = [
             {id: "c", project: "7", name: "C", box: {s: 29.99, w: -90, n: 30, e: -89.99}, z: 101},
@@ -338,8 +354,8 @@ describe("the tasks on the map", () => {
         ];
         const area = [{lat: 29.995, lng: -89.995}, {lat: 29.996, lng: -89.995}, {lat: 29.996, lng: -89.994}];
         expect(om.dialogTasks(tasks, area, null)).toEqual([
-            {id: "c", project: "7", name: "C", ticked: true, outside: false},
-            {id: "a", project: "7", name: "A", ticked: false, outside: true}
+            {id: "c", project: "7", name: "C", ticked: true, outside: false, types: ["orthophoto"], paints: {}},
+            {id: "a", project: "7", name: "A", ticked: false, outside: true, types: ["orthophoto"], paints: {}}
         ]);
         // The whole orthophoto: the one under the map's centre
         expect(om.dialogTasks(tasks, null, {lat: 29.905, lng: -89.895}).filter(t => t.ticked).map(t => t.id)).toEqual(["a"]);
@@ -375,7 +391,9 @@ describe("the panel", () => {
         expect(options.area.type).toBe("Polygon");
         expect(options.area.coordinates[0]).toHaveLength(5);
         expect(options.areaLabel).toBe(e.shapeLine.textContent);
-        expect(options.tasks).toEqual([{id: "abc", project: "7", name: "", ticked: true, outside: false}]);
+        expect(options.tasks).toEqual([{id: "abc", project: "7", name: "", ticked: true, outside: false,
+            types: ["orthophoto"], paints: {}}]);
+        expect(options.layers).toEqual(["orthophoto"]);
     });
 
     test("the area shows in acres in the imperial systems", () => {
@@ -486,14 +504,14 @@ describe("the button and the page", () => {
         expect(hooks.click({})).toBe(true);
     });
 
-    test("a map without an orthophoto gets no button", () => {
+    test("a map without a raster layer gets no button", () => {
         const hooks = page({ortho_export: true});
         om.start(document, window);
         const map = fakeMap();
         const row = document.createElement("div");
         row.className = "actionButtons";
         map.host.appendChild(row);
-        hooks.controls({map, tiles: [{type: "dsm"}]});
+        hooks.controls({map, tiles: [{type: "pointcloud"}]});
         expect(row.querySelector(".tweakui-ex-button")).toBeNull();
     });
 });

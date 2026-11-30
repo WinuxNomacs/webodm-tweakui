@@ -171,13 +171,17 @@ CATEGORIES = [
             # ortho_export.js, the Export dialog, and ortho_export_map.js, the 2D map's Export control; export.py and
             # api.ExportView (ExportManyView for several tasks) make the file on WebODM's worker (the API answers only
             # a user who has it on)
-            Setting("ortho_export", False, _("Advanced Orthophoto Export"),
-                    _("Export an orthophoto, or an area of it, smaller, in another CRS, or as a GeoTIFF for CAD, a "
-                      "JPEG or PNG with its world file, or a KMZ."),
-                    more=_("An Orthophoto (Advanced) item in Download Assets (a task's row on the Dashboard, its "
-                           "popup on the 2D map, the 3D view) opens it, and so does an Export button on the 2D map "
+            Setting("ortho_export", False, _("Advanced Map Export"),
+                    _("Export the orthophoto, Surface Model, Terrain Model or Plant Health, or an area of them, "
+                      "smaller, in another CRS, or for CAD and GIS: GeoTIFF, JPEG or PNG with a world file, KMZ, and "
+                      "elevations as ASCII Grid or XYZ points."),
+                    more=_("Orthophoto (Advanced), Surface Model (Advanced) and Terrain Model (Advanced) items in "
+                           "Download Assets (a task's row on the Dashboard, its popup on the 2D map, the 3D view) open "
+                           "it, and so does an Export button on the 2D map "
                            "(bottom right), which also draws an area to export (a rectangle, a circle or a polygon) "
-                           "and exports the tasks shown on the map together, on one pixel grid. Choose the size as a "
+                           "and exports the tasks shown on the map together, on one pixel grid. Tick the layers, each "
+                           "with its format and colours (as the map shows them); elevations follow the CRS's unit. "
+                           "Choose the size as a "
                            "resolution, a percent of full size or the longest side in pixels; the CRS; the format; "
                            "and white or transparent around it. The size and the file's name show before you "
                            "download. WebODM's server makes the file, and the export stops if you close the window. "

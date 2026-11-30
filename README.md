@@ -29,9 +29,10 @@ Every feature is off until you turn it on, except the theme menu.
   one of 11 presets (Catppuccin, Solarized, Dracula, Nord, Gruvbox, One Dark), your own themes copied from any theme
   with a live preview (imported and exported as JSON) or themes an administrator publishes to every user; a sample of
   WebODM's controls in the current theme, and a theme menu in the header.
-- [**2D Map**](https://winuxnomacs.github.io/webodm-tweakui/map-2d): orthophoto exports for CAD and GIS, of the
-  whole orthophoto or an area drawn on the map, one task or several together on one pixel grid: smaller, in another
-  CRS, as a GeoTIFF for CAD or a JPEG or PNG with its world file (Advanced Orthophoto Export); panels you can drag
+- [**2D Map**](https://winuxnomacs.github.io/webodm-tweakui/map-2d): orthophoto, elevation and plant health exports for CAD
+  and GIS, of the whole map or an area drawn on it, one task or several together on one pixel grid: smaller, in
+  another CRS, as a GeoTIFF for CAD, a JPEG or PNG with its world file, or elevations as an ESRI ASCII Grid or XYZ
+  points for a Civil 3D surface (Advanced Map Export); panels you can drag
   anywhere within the map (Movable Panels), the project's other tasks' orthophotos over the task's own or side by side with it, with a
   divider to drag, horizontal or vertical, on the side you choose (Ortho Overlays), the task's photos that show a clicked spot (Source Frames), 3 more zoom steps and the wheel's zoom
   sensitivity, also set from a button on the map (Deeper Zoom, Zoom Sensitivity), a search box for an address

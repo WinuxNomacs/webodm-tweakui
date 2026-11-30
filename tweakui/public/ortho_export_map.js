@@ -1,4 +1,4 @@
-// 2D Map > Advanced Orthophoto Export, on the 2D map: an Export button among the map's action buttons (bottom right)
+// 2D Map > Advanced Map Export, on the 2D map: an Export button among the map's action buttons (bottom right)
 // opens a panel to draw an area (a rectangle, a circle or a polygon) or take the whole orthophoto, then opens the
 // Export dialog (ortho_export.js, loaded first as window.TweakUI.orthoExport) for it, with the tasks whose orthophoto
 // is on the map: WebODM's visible orthophoto layers (a project's map) and Ortho Overlays' ticked ones. A drawn shape
@@ -130,22 +130,55 @@
 
     // The tasks on the map
 
-    // The tasks whose orthophoto is on the map, the topmost first: WebODM's orthophoto layers (each with its task in
-    // its meta) that aren't hidden, and Ortho Overlays' (marked with their task). [{id, project, name, box, z}]
+    // WebODM's raster layers, by their meta's type (Map.jsx)
+    var TYPES = ["orthophoto", "plant", "dsm", "dtm"];
+    var PAINT_KEYS = ["color_map", "hillshade", "rescale", "formula", "bands"];
+
+    // A layer's colours from its tile URL's query (formula, bands, color_map, hillshade, rescale), as WebODM's Layers
+    // panel passes them to its export
+    function paintOf(url) {
+        var out = {}, q = String(url || "").split("?")[1];
+        if (!q) return out;
+        q.split("&").forEach(function (pair) {
+            var kv = pair.split("="), key = decodeURIComponent(kv[0] || "");
+            if (PAINT_KEYS.indexOf(key) === -1 || kv.length < 2) return;
+            var value = decodeURIComponent(kv.slice(1).join("=").replace(/\+/g, " "));
+            if (value === "") return;
+            out[key] = key === "hillshade" ? parseFloat(value) : value;
+        });
+        return out;
+    }
+
+    // The tasks with a layer on the map, the topmost first: WebODM's orthophoto, Plant Health, Surface Model and
+    // Terrain Model layers (each with its task in its meta) that aren't hidden, and Ortho Overlays' orthophotos
+    // (marked with their task). [{id, project, name, box, z, types: [shown layers], paints: {type: colours}}]
     function mapTasks(map) {
         var META = typeof Symbol === "function" ? Symbol.for("meta") : null;
         var list = [], seen = {};
         map.eachLayer(function (layer) {
-            var meta = META ? layer[META] : null, task = null;
-            if (meta && meta.type === "orthophoto" && meta.task) task = meta.task;
-            else if (layer.tweakuiTask) task = layer.tweakuiTask;
+            var meta = META ? layer[META] : null, task = null, type = null;
+            if (meta && TYPES.indexOf(meta.type) !== -1 && meta.task) {
+                task = meta.task;
+                type = meta.type;
+            } else if (layer.tweakuiTask) {
+                task = layer.tweakuiTask;
+                type = "orthophoto";
+            }
             if (!task || !layer.options || !layer.options.bounds) return;
             if (typeof layer.isHidden === "function" && layer.isHidden()) return;
-            var id = String(task.id);
-            if (seen[id]) return;
-            seen[id] = true;
-            list.push({id: id, project: String(task.project), name: task.name || "", box: boxOfBounds(layer.options.bounds),
-                z: layer.options.zIndex || 0});
+            var id = String(task.id), z = layer.options.zIndex || 0;
+            var entry = seen[id];
+            if (!entry) {
+                entry = seen[id] = {id: id, project: String(task.project), name: task.name || "",
+                    box: boxOfBounds(layer.options.bounds), z: z, types: [], paints: {}};
+                list.push(entry);
+            }
+            entry.z = Math.max(entry.z, z);
+            if (entry.types.indexOf(type) === -1) entry.types.push(type);
+            if (type !== "orthophoto") entry.paints[type] = paintOf(layer._url);
+        });
+        list.forEach(function (t) {
+            t.types.sort(function (a, b) { return TYPES.indexOf(a) - TYPES.indexOf(b); });
         });
         return list.sort(function (a, b) { return b.z - a.z; });
     }
@@ -164,7 +197,8 @@
         if (!top && !box) top = tasks[0];
         if (!top) return [];
         return tasks.filter(function (t) { return t.project === top.project; }).map(function (t) {
-            return {id: t.id, project: t.project, name: t.name, ticked: t === top, outside: box ? !overlaps(t.box, box) : false};
+            return {id: t.id, project: t.project, name: t.name, ticked: t === top, outside: box ? !overlaps(t.box, box) : false,
+                types: t.types || ["orthophoto"], paints: t.paints || {}};
         });
     }
 
@@ -539,8 +573,8 @@
         if (!row || row.querySelector(".tweakui-ex-button")) return null;
         var wrap = el(doc, "div", "tweakui-ex-action");
         var b = button(doc, "btn-sm btn-secondary tweakui-ex-button", null, "fa fa-file-export");
-        b.title = "Advanced Orthophoto Export: an area or the whole orthophoto";
-        b.setAttribute("aria-label", "Advanced Orthophoto Export");
+        b.title = "Advanced Map Export: an area or the whole orthophoto";
+        b.setAttribute("aria-label", "Advanced Map Export");
         b.setAttribute("aria-expanded", "false");
         b.addEventListener("click", ui.guard(NAME, onClick));
         wrap.appendChild(b);
@@ -559,7 +593,7 @@
         var panel = el(doc, "div", "tweakui-ex-panel theme-secondary theme-color-primary theme-border");
         panel.hidden = true;
         panel.setAttribute("role", "dialog");
-        panel.setAttribute("aria-label", "Advanced Orthophoto Export");
+        panel.setAttribute("aria-label", "Advanced Map Export");
         var head = el(doc, "div", "tweakui-ex-head theme-background-highlight");
         head.appendChild(el(doc, "span", "tweakui-ex-title", "Export"));
         var closeX = el(doc, "button", "close");
@@ -653,8 +687,10 @@
                 return;
             }
             say("");
+            // The layers the top task shows, in the map's colours
             open({project: top.project, task: top.id},
-                {area: points ? toGeoJSON(points) : null, areaLabel: label || "", tasks: tasks});
+                {area: points ? toGeoJSON(points) : null, areaLabel: label || "", tasks: tasks, layers: top.types,
+                    paints: top.paints});
         }
 
         function show(on) {
@@ -708,7 +744,7 @@
             var L = win.L, map = args && args.map;
             var tiles = (args && args.tiles) || [];
             if (!L || !map) return;
-            if (!tiles.some(function (t) { return t && t.type === "orthophoto"; })) return;
+            if (!tiles.some(function (t) { return t && TYPES.indexOf(t.type) !== -1; })) return;
             var box = map.getContainer();
             var host = box.parentNode;
             var row = host && host.querySelector(SELECTORS.mapButtons);
@@ -727,7 +763,7 @@
     }
 
     return {
-        start: start, SELECTORS: SELECTORS, distance: distance, destination: destination, circlePoints: circlePoints,
+        start: start, SELECTORS: SELECTORS, paintOf: paintOf, distance: distance, destination: destination, circlePoints: circlePoints,
         geodesicArea: geodesicArea, formatArea: formatArea, toGeoJSON: toGeoJSON, mapTasks: mapTasks,
         dialogTasks: dialogTasks, drawer: drawer, controller: controller, addButton: addButton,
         CIRCLE_POINTS: CIRCLE_POINTS

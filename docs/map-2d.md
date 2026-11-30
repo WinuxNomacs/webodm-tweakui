@@ -1,14 +1,17 @@
 # 2D Map
 
-## Export > Advanced Orthophoto Export
+<div id="export-advanced-orthophoto-export"></div>
+
+## Export > Advanced Map Export
 
 Off by default.
 
 ![The Export dialog over the Dashboard, with the size, CRS, format and background chosen and the file's size and name shown](../tweakui/public/previews/ortho-export.webp)
 
-Export a task's orthophoto smaller than full size, in another coordinate system, or in a format CAD and GIS
-programs read directly. An **Orthophoto (Advanced)** item, right after Orthophoto in WebODM's Download menu, opens
-the Export dialog. The menu is in three places: a task's row on the Dashboard (Download), a task's popup on the 2D
+Export a task's orthophoto, Surface Model, Terrain Model or Plant Health smaller than full size, in another
+coordinate system, or in a format CAD and GIS programs read directly. An **Orthophoto (Advanced)** item, right after
+Orthophoto in WebODM's Download menu, opens the Export dialog (**Surface Model (Advanced)** and **Terrain Model
+(Advanced)** open it for those, see [Layers](#layers-surface-model-terrain-model-and-plant-health)). The menu is in three places: a task's row on the Dashboard (Download), a task's popup on the 2D
 map (click the orthophoto, then the download button), and the 3D view (the download button at the bottom).
 
 - **Size**, three ways:
@@ -19,7 +22,7 @@ map (click the orthophoto, then the download button), and the 3D view (the downl
   - **Longest Side** in pixels, for a drawing sheet or a screen.
 - **CRS**: the task's own, Lat/Lon (EPSG:4326), Web Mercator (EPSG:3857), or any EPSG code you type, such as a US
   State Plane zone in feet for a Civil 3D drawing. The resolution follows the CRS's units.
-- **Format**:
+- **Format** (of the orthophoto; each [layer](#layers-surface-model-terrain-model-and-plant-health) has its own):
   - **GeoTIFF (Raw)**: every band at its original values (multispectral, thermal, the alpha band), for GIS
     programs such as QGIS, ArcGIS or Global Mapper.
   - **GeoTIFF (CAD)**: red, green and blue in a plain TIFF that AutoCAD Map 3D and Civil 3D can place from its
@@ -47,7 +50,36 @@ Smaller exports are quick: the server reads the orthophoto's lower-resolution co
 Downscaling averages pixels; full size keeps them as they are, on the orthophoto's own pixel grid, so exports of the
 same task line up.
 
-### On the 2D map: an area, or several tasks
+### Layers: Surface Model, Terrain Model and Plant Health
+
+![The Export dialog with the Orthophoto ticked as JPEG and the Surface Model ticked as PNG, painted with Viridis and hillshade, and each layer's size shown](../tweakui/public/previews/ortho-export-layers.webp)
+
+When the task has more than an orthophoto, the Format row becomes **Layers**: a box to tick for each layer the
+task has (the **Orthophoto**, the **Surface Model**, the **Terrain Model** and **Plant Health**, named **Thermal**
+on a thermal task), each with its own format. Tick several and they come in one zip.
+
+- **Surface Model** and **Terrain Model**:
+  - **GeoTIFF (Elevation)**: the elevations as numbers (Float32, -9999 where there is none), for GIS and for a
+    Civil 3D surface.
+  - **ESRI ASCII Grid**: a zip with the `.asc` grid and its `.prj`; Civil 3D and most CAD and GIS programs read it
+    as a surface. Its cells are square.
+  - **XYZ Points**: a zip with a text file, one `X Y Z` line per pixel that has an elevation, for programs that
+    read point files. At most 100 million points: choose a coarser resolution, or an area, for more.
+  - **GeoTIFF (CAD)**, **JPEG + World File**, **PNG + World File** and **KMZ**: painted with a colour map (Viridis,
+    Jet, Terrain and WebODM's others) and a hillshade (No, Normal or Extruded Hillshade), as on the map.
+- **Plant Health**: a formula (NDVI, VARI, and the others WebODM offers for the task's bands), then
+  **GeoTIFF (Index)** for the formula's values (Float32), for GIS, or a painted format with a colour map.
+
+Elevations are in the coordinate system's units: in a CRS in feet (a US State Plane zone in feet), they are in
+feet too, and the dialog says which ("Elevations in US survey feet."). A painted layer uses WebODM's colour range
+for it (the 2nd to the 98th percentile of its values), or the map's own colours when the dialog is opened from the
+2D map.
+
+Each layer keeps its own resolution. **Full** to **16x** and **Percent** scale each layer from its own full size
+(a Surface Model at 5 cm/px, exported 4x, is at 20 cm/px, beside a 1 cm/px orthophoto at 4 cm/px); a resolution you
+type applies to every layer, but never finer than a layer's own. The dialog shows each layer's size, and the files' names carry their own resolution
+(`TestRGB-dsm-20cm.asc`). An area with no elevations in it (only the model's empty edge) says so.
+
 
 ![The 2D map with a rectangle drawn on the orthophoto, its handles at the corners and the middle, and the Export panel open above the Export button](../tweakui/public/previews/ortho-export-map.webp)
 
@@ -62,7 +94,8 @@ An **Export** button joins the map's buttons at the bottom right (beside Share).
   system). Drag a corner (a circle's edge) to reshape it, or the middle to move it. **Export Area** opens the dialog
   for it, cut to the shape. **Clear** removes it, and so does a new shape, closing the panel, or leaving the page.
 
-A dialog opened from the map lists the **Tasks** whose orthophoto is on the map: on a project's map, the tasks
+A dialog opened from the map starts with the layers the map shows ticked (the Surface Model when you are looking
+at it), painted with the map's colours. It lists the **Tasks** whose orthophoto is on the map: on a project's map, the tasks
 WebODM shows; on a task's map, that task and the ones ticked in [Ortho Overlays](#controls-ortho-overlays). The
 top one under the area is ticked. A task the area misses is greyed out. Tick several to export them together: one
 zip, with each task's file named after its task. All the files are in one coordinate system and on one pixel grid

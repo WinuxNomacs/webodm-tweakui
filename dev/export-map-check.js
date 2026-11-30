@@ -1,4 +1,4 @@
-// Live check of Advanced Orthophoto Export's 2D map control (the live-check skill): on a task's map each shape, the
+// Live check of Advanced Map Export's 2D map control (the live-check skill): on a task's map each shape, the
 // map not panning and WebODM's popup not opening while drawing, a corner dragged, the dialog's request with the area,
 // Ortho Overlays' task in the Tasks list; on the project's map several tasks in one export, downloaded; at phone
 // width a rectangle drawn with a finger. Turns ortho_export and other_tasks on and back. Screenshots and the download

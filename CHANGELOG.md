@@ -4,7 +4,7 @@
 
 ### 2D Map
 
-- **Advanced Orthophoto Export** (Export group): an Orthophoto (Advanced) item in the Download menu (a task's row on
+- **Advanced Map Export** (Export group): an Orthophoto (Advanced) item in the Download menu (a task's row on
   the Dashboard, its popup on the 2D map, the 3D view) opens an Export dialog: the orthophoto at a chosen resolution,
   percent or longest side, in the task's CRS or any EPSG code, as GeoTIFF (Raw), GeoTIFF for CAD (plain TIFF, no
   BigTIFF), JPEG or PNG zipped with its world file and `.prj`, or KMZ, on white or transparent. The size and file
@@ -15,8 +15,15 @@
   a polygon, then moved and reshaped by its handles) or take the whole orthophoto. The dialog it opens lists the
   tasks whose orthophoto is on the map (WebODM's on a project's map, Ortho Overlays' on a task's map); several
   ticked are exported together in one zip, in one CRS and on one pixel grid, so their files overlay pixel for pixel.
-  An area's zip holds its boundary as DXF and GeoJSON. Advanced Orthophoto Export is now the first setting of the
+  An area's zip holds its boundary as DXF and GeoJSON. Advanced Map Export is now the first setting of the
   2D Map settings.
+
+  Besides the orthophoto, the Surface Model, the Terrain Model and Plant Health (Thermal on a thermal task), each
+  ticked with its own format: the elevations as GeoTIFF (Float32, for GIS and a Civil 3D surface), ESRI ASCII Grid or
+  XYZ points, in the CRS's units (feet in a feet CRS); Plant Health as its formula's values; or either painted with
+  WebODM's colour maps and hillshade (from the map's own colours when opened there), as GeoTIFF, JPEG, PNG or KMZ.
+  Several layers make one zip, each at its own resolution. Surface Model (Advanced) and Terrain Model (Advanced)
+  join the Download menu, and on the 2D map the Export button exports whichever layers the map shows.
 
 ## 1.1.0 (2026-11-12)
 
