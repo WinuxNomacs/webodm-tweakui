@@ -14,6 +14,7 @@ exports of one place overlay exactly. Downscaling averages pixels; full size kee
 import json
 import math
 import os
+import re
 import shutil
 import uuid
 
@@ -48,6 +49,10 @@ class ExportError(ValueError):
 
 class NoOrthophoto(ExportError):
     pass
+
+
+class Outside(ExportError):
+    """The area misses the orthophoto or the task's crop (in a several-task export, that task is left out)"""
 
 
 def _srs(definition=None, epsg=None):
@@ -247,10 +252,11 @@ def tmp_folder():
     return django_settings.MEDIA_TMP
 
 
-def plan(task, data):
+def plan(task, data, grid=None):
     """Checks a request (area, scale or resolution, epsg, format, background) and works out the output: a dict of
     what the dialog shows (width, height, resolution, units, crs, estimated_bytes, filename), whether nothing would
-    change (unchanged), and the job for make()"""
+    change (unchanged), the output's pixel grid (grid: srs, res, res_y, origin), and the job for make(). With a
+    grid (another task's, in a several-task export), the output is on that grid: its CRS, resolution and origin"""
     if not isinstance(data, dict):
         raise ExportError("Expected an object")
     path, ds, src_srs = _open(task)
@@ -270,7 +276,10 @@ def plan(task, data):
         raise ExportError("This orthophoto has no 8-bit red, green and blue bands: export it as GeoTIFF (Raw)")
 
     epsg = data.get("epsg")
-    if epsg in (None, ""):
+    if grid is not None:
+        dst_srs = _srs(grid["srs"])
+        epsg = _epsg_of(dst_srs)
+    elif epsg in (None, ""):
         dst_srs = src_srs
         epsg = None
     else:
@@ -304,20 +313,27 @@ def plan(task, data):
         whole = (wgt[0], wgt[3] + wgt[5] * warped.RasterYSize, wgt[0] + wgt[1] * warped.RasterXSize, wgt[3])
         warped = None
 
-    if resolution is not None:
+    if grid is not None:
+        res = grid["res"]
+    elif resolution is not None:
         res = resolution
     else:
         res = native * (scale or 1)
-    if res < native * 0.999:
+    if grid is not None:
+        # Another task's grid: whatever this orthophoto's own resolution, the same pixels as the others
+        full_size = abs(res - native) <= native * 0.001 and abs(grid["res_y"] - native_y) <= native_y * 0.001
+        res_y = grid["res_y"]
+    elif res < native * 0.999:
         raise ExportError("That is finer than the orthophoto's own %g %s: full size is the most"
                           % (native, UNITS_NAMES.get(units(dst_srs), units(dst_srs))))
-    if res > native * MAX_SCALE * 1.001:
+    if grid is None and res > native * MAX_SCALE * 1.001:
         raise ExportError("That is more than %d times smaller than full size" % MAX_SCALE)
-    full_size = res <= native * 1.001
-    # Full size keeps the orthophoto's pixels, square or not; smaller is square
-    res_y = native_y if full_size else res
-    if full_size:
-        res = native
+    if grid is None:
+        full_size = res <= native * 1.001
+        # Full size keeps the orthophoto's pixels, square or not; smaller is square
+        res_y = native_y if full_size else res
+        if full_size:
+            res = native
 
     # The cut: the area and the task's crop, where both are
     area = data.get("area")
@@ -331,7 +347,7 @@ def plan(task, data):
     if crop_geom is not None:
         cut = crop_geom if cut is None else cut.Intersection(crop_geom)
         if cut is None or cut.IsEmpty():
-            raise ExportError("The area is outside the task's crop")
+            raise Outside("The area is outside the task's crop")
         cut.AssignSpatialReference(_wgs84())
 
     extent = whole
@@ -341,7 +357,7 @@ def plan(task, data):
             raise ExportError("The area can't be carried into the orthophoto's CRS")
         inside = in_src.Intersection(_footprint(ds))
         if inside is None or inside.IsEmpty() or inside.GetArea() <= 0:
-            raise ExportError("The area is outside the orthophoto")
+            raise Outside("The area is outside the orthophoto")
         inside.AssignSpatialReference(src_srs)
         if not same_crs:
             inside.Segmentize(max(native * 10, 1e-9))
@@ -350,7 +366,10 @@ def plan(task, data):
         xmin, xmax, ymin, ymax = inside.GetEnvelope()
         extent = (max(xmin, whole[0]), max(ymin, whole[1]), min(xmax, whole[2]), min(ymax, whole[3]))
 
-    origin = (gt[0], gt[3]) if same_crs else None
+    if grid is not None:
+        origin = tuple(grid["origin"]) if grid["origin"] else None
+    else:
+        origin = (gt[0], gt[3]) if same_crs else None
     te = _snap(extent, res, res_y, origin)
     width = round((te[2] - te[0]) / res)
     height = round((te[3] - te[1]) / res_y)
@@ -381,7 +400,8 @@ def plan(task, data):
     zipped = area_geom is not None or fmt in ("jpg", "png")
     filename = name + "." + ("zip" if zipped else FORMATS[fmt])
 
-    unchanged = (area_geom is None and crop_geom is None and fmt == "gtiff-raw" and full_size and same_crs)
+    unchanged = (grid is None and area_geom is None and crop_geom is None and fmt == "gtiff-raw" and full_size
+                 and same_crs)
     deadline = DEADLINE_BASE + width * height // PIXELS_PER_SECOND
     limit = getattr(django_settings, "WORKERS_MAX_TIME_LIMIT", None)
     if limit:
@@ -396,12 +416,14 @@ def plan(task, data):
         "boundary": area_geom.Intersection(crop_geom).ExportToJson() if area_geom is not None and crop_geom is not None
         else (area_geom.ExportToJson() if area_geom is not None else None),
         "rgb_bands": rgb if fmt in RGB_FORMATS else None, "predictor": 3 if float_type else 2,
-        "zip": zipped, "deadline": deadline,
+        "zip": zipped, "deadline": deadline, "task": str(task.id),
     }
     crs = _crs(dst_srs)
+    out_grid = {"srs": dst_srs.ExportToWkt(), "res": res, "res_y": res_y, "origin": list(origin) if origin else None}
     return {"width": width, "height": height, "resolution": res, "resolution_y": res_y, "units": unit, "crs": crs,
             "full_size": full_size, "estimated_bytes": estimated, "filename": filename, "format": fmt,
-            "unchanged": unchanged, "job": job}
+            "unchanged": unchanged, "needed": needed, "grid": out_grid, "area": area_geom is not None,
+            "label": label if not full_size else "", "job": job}
 
 
 def _size(n):
@@ -410,6 +432,78 @@ def _size(n):
             return ("%d %s" if unit == "bytes" else "%.1f %s") % (n, unit)
         n /= 1024.0
     return "%d" % n
+
+
+# The most tasks one export takes
+MAX_TASKS = 20
+
+
+def _slug(name):
+    """A name for a file, as WebODM names its downloads (get_asset_download_filename)"""
+    name = re.sub(r"[^0-9a-zA-Z-_]+", "", (name or "").replace(" ", "-").replace("/", "-"))
+    return re.sub(r"-[-]+", "-", name).strip("-")
+
+
+def plan_many(project, tasks, data):
+    """Several tasks of a project in one export, one zip: the first task that the area doesn't miss sets the CRS
+    and pixel grid (its own CRS or the chosen EPSG, its full-size resolution times the scale, or the resolution
+    given, its grid's origin) and every other task is on that grid, so their files overlay pixel for pixel. A task
+    the area misses is left out and listed (missed). A refusal names its task"""
+    if not tasks:
+        raise ExportError("Choose at least one task")
+    if len(tasks) > MAX_TASKS:
+        raise ExportError("At most %d tasks in one export" % MAX_TASKS)
+    parts, missed, grid = [], [], None
+    for task in tasks:
+        try:
+            p = plan(task, data, grid=grid)
+        except Outside as e:
+            missed.append({"task": task.name or str(task.id), "reason": str(e)})
+            continue
+        except ExportError as e:
+            raise ExportError("%s: %s" % (task.name or task.id, e))
+        if grid is None:
+            grid = p["grid"]
+        parts.append(p)
+    if not parts:
+        raise Outside("The area is outside every task's orthophoto")
+    first = parts[0]
+    needed = sum(p["needed"] for p in parts)
+    if needed > shutil.disk_usage(tmp_folder()).free:
+        raise ExportError("The server hasn't the disk space for this export (about %s needed): choose a lower "
+                          "resolution or a smaller area" % _size(needed))
+    # Each task's file named after its task (twice the same name: numbered)
+    seen = {}
+    for p in parts:
+        base = p["job"]["name"]
+        seen[base] = seen.get(base, 0) + 1
+        if seen[base] > 1:
+            p["job"]["name"] = "%s-%d" % (base, seen[base])
+            p["filename"] = p["job"]["name"] + p["filename"][len(base):]
+    name = (_slug(project.name) or "project") + "-orthophoto" + ("-area" if first["area"] else "")
+    if first["label"]:
+        name += "-" + first["label"]
+    folder = os.path.join(tmp_folder(), "tweakui-export-%s" % uuid.uuid4().hex)
+    job = {"folder": folder, "name": name, "zip": True, "deadline": sum(p["job"]["deadline"] for p in parts),
+           "boundary": first["job"]["boundary"], "srs": first["job"]["srs"],
+           "missed": ["%s: %s" % (m["task"], m["reason"]) for m in missed],
+           "parts": [dict(p["job"], folder=None, zip=False, boundary=None) for p in parts]}
+    return {"parts": [dict(summary(p), task=p["job"]["task"]) for p in parts], "missed": missed, "filename": name + ".zip", "estimated_bytes": sum(p["estimated_bytes"] for p in parts),
+            "resolution": first["resolution"], "resolution_y": first["resolution_y"], "units": first["units"],
+            "crs": first["crs"], "format": first["format"], "job": job}
+
+
+def summary_many(p):
+    """What the dialog shows of a several-task plan (dry_run)"""
+    return {k: p[k] for k in ("parts", "missed", "filename", "estimated_bytes", "resolution", "resolution_y", "units",
+                              "crs", "format")}
+
+
+def start_many(p):
+    """Starts a several-task job: {celery_task_id, filename, deadline}"""
+    from app.plugins.worker import run_function_async
+    result = run_function_async(make, p["job"], with_progress=True, with_cancel=True)
+    return {"celery_task_id": result.task_id, "filename": p["filename"], "deadline": p["job"]["deadline"] + QUEUE_ALLOWANCE}
 
 
 def summary(p):
@@ -462,8 +556,10 @@ def make(job, progress_callback=None, should_cancel=None):
         pass
 
     folder = job["folder"]
-    source = job["source"]
-    fmt = job["format"]
+    # A several-task export's parts (each a task's file, in a folder of its own), or the one task's
+    parts = job.get("parts") or [job]
+    several = "parts" in job
+    current = {"source": parts[0]["source"], "title": ""}
     deadline = time.time() + job["deadline"]
     progress_state = {"last": 0.0, "perc": -1}
 
@@ -509,9 +605,9 @@ def make(job, progress_callback=None, should_cancel=None):
             proc.kill()
             proc.wait(10)
 
-    def run(args, status, start, span):
+    def run(args, status, start, span, cwd):
         """A GDAL tool, its progress (0...10...20... on its output) mapped to start..start+span"""
-        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=folder)
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd)
         out, err = [], []
 
         def read(stream, into):
@@ -575,81 +671,105 @@ def make(job, progress_callback=None, should_cancel=None):
         srs.MorphToESRI()
         return srs.ExportToWkt()
 
-    try:
-        os.makedirs(folder, exist_ok=True)
-        check()
-        name = job["name"]
-        with open(os.path.join(folder, "srs.wkt"), "w", encoding="utf-8") as f:
-            f.write(job["srs"])
-        te = job["te"]
+    def one(part, where, start, span):
+        """A task's file (and its world file, .prj, GDAL's sidecar) in where: [(path, name in the zip)]"""
+        def at(a, b):
+            return start + span * a / 100.0, span * b / 100.0
+
+        os.makedirs(where, exist_ok=True)
+        fmt, source, name = part["format"], part["source"], part["name"]
+        with open(os.path.join(where, "srs.wkt"), "w", encoding="utf-8") as f:
+            f.write(part["srs"])
+        te = part["te"]
         common = ["-overwrite", "-t_srs", "srs.wkt", "-te"] + ["%.12g" % v for v in te] + [
-            "-tr", "%.12g" % job["tr"][0], "%.12g" % job["tr"][1], "-r", job["resampling"],
+            "-tr", "%.12g" % part["tr"][0], "%.12g" % part["tr"][1], "-r", part["resampling"],
             "-wo", "NUM_THREADS=ALL_CPUS", "--config", "GDAL_CACHEMAX", "25%"]
-        if job["cutline"]:
-            with open(os.path.join(folder, "cutline.geojson"), "w", encoding="utf-8") as f:
+        if part["cutline"]:
+            with open(os.path.join(where, "cutline.geojson"), "w", encoding="utf-8") as f:
                 json.dump({"type": "FeatureCollection", "features": [
-                    {"type": "Feature", "properties": {}, "geometry": json.loads(job["cutline"])}]}, f)
+                    {"type": "Feature", "properties": {}, "geometry": json.loads(part["cutline"])}]}, f)
             common += ["-cutline", "cutline.geojson"]
 
         files = []
         if fmt == "gtiff-raw":
             main = name + ".tif"
-            run(["gdalwarp"] + common + ["-co", "COMPRESS=DEFLATE", "-co", "PREDICTOR=%d" % job["predictor"],
+            run(["gdalwarp"] + common + ["-co", "COMPRESS=DEFLATE", "-co", "PREDICTOR=%d" % part["predictor"],
                                          "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", source, main],
-                "Exporting", 0, 90)
+                "Exporting", *at(0, 100), cwd=where)
             files.append(main)
         else:
-            r, g, b, a = job["rgb_bands"]
+            r, g, b, a = part["rgb_bands"]
             select = ["gdal_translate", "-of", "VRT", "-b", str(r), "-b", str(g), "-b", str(b)]
             if a:
                 select += ["-b", str(a)]
-            run(select + [source, "bands.vrt"], "Preparing", 0, 1)
+            run(select + [source, "bands.vrt"], "Preparing", *at(0, 1), cwd=where)
             run(["gdalwarp"] + common + ([] if a else ["-dstalpha"]) + [
                 "-co", "COMPRESS=DEFLATE", "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", "bands.vrt", "warped.tif"],
-                "Exporting", 1, 59)
-            transparent = job["background"] == "transparent" and fmt != "jpg"
+                "Exporting", *at(1, 65), cwd=where)
+            transparent = part["background"] == "transparent" and fmt != "jpg"
             cad = fmt == "gtiff-cad"
             image = name + ".tif" if cad else "image.tif"
-            composite(os.path.join(folder, "warped.tif"), os.path.join(folder, image), transparent, cad, 60, 25)
-            os.remove(os.path.join(folder, "warped.tif"))
+            composite(os.path.join(where, "warped.tif"), os.path.join(where, image), transparent, cad, *at(66, 22))
+            os.remove(os.path.join(where, "warped.tif"))
             if cad:
                 files.append(image)
             elif fmt in ("jpg", "png"):
                 main = name + "." + fmt
                 options = ["-co", "QUALITY=90"] if fmt == "jpg" else []
                 run(["gdal_translate", "-of", "JPEG" if fmt == "jpg" else "PNG", "-co", "WORLDFILE=YES"] + options
-                    + [image, main], "Writing the %s" % fmt.upper(), 85, 10)
+                    + [image, main], "Writing the %s" % fmt.upper(), *at(88, 12), cwd=where)
                 world = name + (".jgw" if fmt == "jpg" else ".pgw")
-                os.replace(os.path.join(folder, name + ".wld"), os.path.join(folder, world))
-                with open(os.path.join(folder, name + ".prj"), "w", encoding="utf-8") as f:
-                    f.write(esri_wkt(job["srs"]))
+                os.replace(os.path.join(where, name + ".wld"), os.path.join(where, world))
+                with open(os.path.join(where, name + ".prj"), "w", encoding="utf-8") as f:
+                    f.write(esri_wkt(part["srs"]))
                 files += [main, world, name + ".prj"]
                 # GDAL's sidecar holds the CRS too: QGIS (GDAL) reads the CRS from it, not from the .prj
-                if os.path.isfile(os.path.join(folder, main + ".aux.xml")):
+                if os.path.isfile(os.path.join(where, main + ".aux.xml")):
                     files.append(main + ".aux.xml")
             else:
                 main = name + ".kmz"
                 run(["gdal_translate", "-of", "KMLSUPEROVERLAY", "-co", "FORMAT=AUTO",
-                     "-co", "NAME=%s" % job["title"], image, main], "Writing the KMZ", 85, 10)
+                     "-co", "NAME=%s" % part["title"], image, main], "Writing the KMZ", *at(88, 12), cwd=where)
                 files.append(main)
+        return [(os.path.join(where, f), f) for f in files]
 
-        if job["boundary"]:
+    try:
+        os.makedirs(folder, exist_ok=True)
+        check()
+        out = []
+        share = 94.0 / len(parts)
+        for i, part in enumerate(parts):
             check()
+            current.update(source=part["source"], title=part["title"])
+            out += one(part, os.path.join(folder, "part-%d" % (i + 1)), i * share, share)
+        current["title"] = ""
+
+        boundary = job.get("boundary") if several else parts[0]["boundary"]
+        if boundary:
+            check()
+            with open(os.path.join(folder, "srs.wkt"), "w", encoding="utf-8") as f:
+                f.write(job["srs"] if several else parts[0]["srs"])
             with open(os.path.join(folder, "boundary.geojson"), "w", encoding="utf-8") as f:
                 json.dump({"type": "FeatureCollection", "features": [
-                    {"type": "Feature", "properties": {"name": name}, "geometry": json.loads(job["boundary"])}]}, f)
+                    {"type": "Feature", "properties": {"name": job["name"]}, "geometry": json.loads(boundary)}]}, f)
             run(["ogr2ogr", "-f", "DXF", "-t_srs", "srs.wkt", "boundary.dxf", "boundary.geojson"],
-                "Writing the boundary", 95, 2)
-            files += ["boundary.dxf", "boundary.geojson"]
+                "Writing the boundary", 95, 2, cwd=folder)
+            out += [(os.path.join(folder, "boundary.dxf"), "boundary.dxf"),
+                    (os.path.join(folder, "boundary.geojson"), "boundary.geojson")]
+        if job.get("missed"):
+            with open(os.path.join(folder, "not-exported.txt"), "w", encoding="utf-8") as f:
+                f.write("Not exported:\n" + "".join("- %s\n" % m for m in job["missed"]))
+            out.append((os.path.join(folder, "not-exported.txt"), "not-exported.txt"))
 
         check()
         if job["zip"]:
-            result = os.path.join(folder, name + ".zip")
+            result = os.path.join(folder, job["name"] + ".zip")
             with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
-                for f in files:
-                    z.write(os.path.join(folder, f), f)
+                for path, arcname in out:
+                    z.write(path, arcname)
         else:
-            result = os.path.join(folder, files[0])
+            result = os.path.join(folder, out[0][1])
+            os.replace(out[0][0], result)
         for entry in os.listdir(folder):
             path = os.path.join(folder, entry)
             if path != result:
@@ -666,9 +786,11 @@ def make(job, progress_callback=None, should_cancel=None):
             pass
         elif (isinstance(e, OSError) and e.errno == errno.ENOSPC) or "No space left" in message:
             message = "The server ran out of disk space"
-        elif not os.path.isfile(source):
+        elif not os.path.isfile(current["source"]):
             message = "The orthophoto is no longer available"
         else:
             message = "The export failed: %s" % message
+        if several and current["title"] and not isinstance(e, Stop):
+            message = "%s: %s" % (current["title"], message)
         shutil.rmtree(folder, ignore_errors=True)
         return {"error": message}

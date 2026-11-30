@@ -102,12 +102,23 @@ describe("the menu entry", () => {
     });
 
     test("appears in a menu WebODM renders later (the map's popup, the 3D view)", async () => {
+        window.TweakUI.settings = {ortho_export: true};
         document.body.innerHTML = "<div id=popup></div>";
         ox.start(document, window);
         const later = menu();
         document.body.appendChild(later.parentNode);
         await new Promise(r => setTimeout(r, 40));
         expect(document.querySelectorAll("." + ox.ENTRY).length).toBe(1);
+        // Leaving the page stops watching it
+        window.dispatchEvent(new Event("pagehide"));
+    });
+
+    test("isn't added while the setting is off", async () => {
+        window.TweakUI.settings = {ortho_export: false};
+        menu();
+        ox.start(document, window);
+        await new Promise(r => setTimeout(r, 40));
+        expect(document.querySelector("." + ox.ENTRY)).toBeNull();
     });
 
     test("reads the ids from WebODM's link only", () => {
@@ -363,5 +374,150 @@ describe("exporting", () => {
         t.e.cancelButton.click();
         expect(modal).toHaveBeenCalledWith("hide");
         expect(t.dialog.modal.parentNode).toBeNull();
+    });
+});
+
+describe("an area and several tasks (the 2D map's Export control)", () => {
+    const MANY = "/api/plugins/tweakui/export/7";
+    const API2 = "/api/plugins/tweakui/export/7/def";
+    const API3 = "/api/plugins/tweakui/export/7/far";
+    const AREA = {type: "Polygon", coordinates: [[[-90, 30], [-89.99, 30], [-89.99, 29.99], [-90, 30]]]};
+    const INFO2 = Object.assign({}, INFO, {name: "Field 8", resolution: 0.03, width: 1600, height: 1700});
+
+    function routes(overrides = {}) {
+        const base = defaultRoutes(overrides);
+        return (method, url, body) => {
+            if (overrides[method + " " + url]) return overrides[method + " " + url](body);
+            if (method === "GET" && url === API2) return reply(INFO2);
+            if (method === "GET" && url === API3) return reply(Object.assign({}, INFO, {name: "Far"}));
+            if (method === "POST" && url === MANY && body.dry_run) {
+                const scale = body.scale || 1;
+                return reply({parts: body.tasks.filter(t => t !== "far").map((t, i) => ({task: t, width: Math.ceil(800 / scale) + i,
+                    height: Math.ceil(600 / scale)})), missed: body.tasks.indexOf("far") >= 0 ?
+                    [{task: "Far", reason: "The area is outside the orthophoto"}] : [],
+                    filename: "Project-orthophoto-area-4cm.zip", estimated_bytes: 2900000, resolution: 0.01 * scale, units: "m",
+                    crs: INFO.crs, format: body.format});
+            }
+            if (method === "POST" && url === MANY) return reply({celery_task_id: "job-9", filename: "Project-orthophoto-area-4cm.zip", deadline: 900});
+            return base(method, url, body);
+        };
+    }
+
+    function openMany(tasks, overrides) {
+        const s = server(routes(overrides));
+        const c = clock();
+        const navigate = jest.fn();
+        const dialog = ox.openDialog(document, window, {project: "7", task: "abc"},
+            {fetch: s.fetch, $: null, navigate, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, now: c.now},
+            {area: AREA, areaLabel: "Rectangle, 1.2 ha", tasks: tasks || [
+                {id: "abc", name: "", ticked: true}, {id: "def", name: "Field 8"}, {id: "far", name: "Far", outside: true}]});
+        return {dialog, s, c, navigate, e: dialog.elements};
+    }
+
+    test("lists the tasks, the top one ticked, one the area misses greyed, each named and with its resolution", async () => {
+        const {e} = openMany();
+        await flush();
+        expect(e.tasksRow.hidden).toBe(false);
+        expect(e.taskBoxes.abc.box.checked).toBe(true);
+        expect(e.taskBoxes.def.box.checked).toBe(false);
+        expect(e.taskBoxes.far.box.disabled).toBe(true);
+        expect(e.taskBoxes.far.note.textContent).toBe("outside the area");
+        expect(e.taskBoxes.abc.name.textContent).toBe("Field 7");
+        expect(e.taskBoxes.def.note.textContent).toBe("3 cm/px");
+        expect(e.about.textContent).toBe("Rectangle, 1.2 ha. The orthophoto: 4935 x 5198 px at 1 cm/px, WGS 84 / UTM zone 16N (EPSG:32616).");
+    });
+
+    test("one task ticked: its own export, with the area, the full size asked of the area first", async () => {
+        const {s, c, e} = openMany();
+        await flush();
+        const full = s.calls.filter(x => x.body && x.body.dry_run)[0];
+        expect(full.url).toBe(API);
+        expect(full.body).toEqual({dry_run: true, format: "gtiff-raw", scale: 1, area: AREA});
+        await c.run(ox.DRY_DELAY);
+        const dry = s.calls.filter(x => x.body && x.body.dry_run).pop();
+        expect(dry.url).toBe(API);
+        expect(dry.body).toEqual({dry_run: true, scale: 4, format: "gtiff-cad", background: "white", area: AREA});
+        e.downloadButton.click();
+        await flush();
+        const go = s.calls.filter(x => x.method === "POST" && !x.body.dry_run).pop();
+        expect(go.url).toBe(API);
+        expect(go.body.area).toEqual(AREA);
+        expect(go.body.tasks).toBeUndefined();
+    });
+
+    test("several ticked: one export of them all, each task's size, the zip and those left out", async () => {
+        const {s, c, e, navigate} = openMany([{id: "abc", ticked: true}, {id: "def"}, {id: "far"}]);
+        await flush();
+        e.taskBoxes.def.box.checked = true;
+        e.taskBoxes.def.box.dispatchEvent(new Event("change"));
+        e.taskBoxes.far.box.checked = true;
+        e.taskBoxes.far.box.dispatchEvent(new Event("change"));
+        await flush();
+        expect(e.subtitle.textContent).toBe("3 tasks");
+        expect(e.crsSelect.options[0].textContent).toBe("The first task's: WGS 84 / UTM zone 16N (EPSG:32616)");
+        expect(e.about.textContent).toContain("The first task's orthophoto: 4935 x 5198 px");
+        await c.run(ox.DRY_DELAY);
+        const dry = s.calls.filter(x => x.body && x.body.dry_run).pop();
+        expect(dry.url).toBe(MANY);
+        expect(dry.body.tasks).toEqual(["abc", "def", "far"]);
+        expect(dry.body.area).toEqual(AREA);
+        expect(e.result.textContent).toBe("Field 7: 200 x 150 px\nField 8: 201 x 150 px\n" +
+            "About 2.77 MB before compression: Project-orthophoto-area-4cm.zip\n" +
+            "Not exported: Far (the area is outside the orthophoto)");
+        e.downloadButton.click();
+        await flush();
+        const go = s.calls.filter(x => x.method === "POST" && !x.body.dry_run).pop();
+        expect(go.url).toBe(MANY);
+        expect(go.body).toEqual({scale: 4, format: "gtiff-cad", background: "white", area: AREA, tasks: ["abc", "def", "far"]});
+        Object.values(e.taskBoxes).forEach(t => expect(t.box.disabled).toBe(true));
+        await t_ready(s, c);
+        expect(navigate).toHaveBeenCalledWith("/api/workers/get/job-9?filename=Project-orthophoto-area-4cm.zip");
+    });
+
+    async function t_ready(s, c) {
+        s.fetch.mockImplementation(url => url.indexOf("/api/workers/check/") === 0 ?
+            reply({ready: true}) : reply({}));
+        await c.run(ox.POLL);
+    }
+
+    test("no task ticked says so and offers no Download", async () => {
+        const {e} = openMany();
+        await flush();
+        e.taskBoxes.abc.box.checked = false;
+        e.taskBoxes.abc.box.dispatchEvent(new Event("change"));
+        expect(e.result.textContent).toBe("Tick at least one task.");
+        expect(e.downloadButton.disabled).toBe(true);
+    });
+
+    test("a ticked task without red, green and blue keeps the formats to GeoTIFF (Raw), and names it", async () => {
+        const {e} = openMany([{id: "abc", ticked: true}, {id: "def"}],
+            {"GET /api/plugins/tweakui/export/7/def": () => reply(Object.assign({}, INFO2, {rgb: false}))});
+        await flush();
+        expect(e.rgbHint.hidden).toBe(true);
+        e.taskBoxes.def.box.checked = true;
+        e.taskBoxes.def.box.dispatchEvent(new Event("change"));
+        expect(e.formatSelect.value).toBe("gtiff-raw");
+        expect(e.rgbHint.textContent).toBe("Field 8 has no red, green and blue bands: only GeoTIFF (Raw) can take them all.");
+        e.taskBoxes.def.box.checked = false;
+        e.taskBoxes.def.box.dispatchEvent(new Event("change"));
+        expect(e.rgbHint.hidden).toBe(true);
+        expect([...e.formatSelect.options].every(o => !o.disabled)).toBe(true);
+    });
+
+    test("a task that can't be read is unticked with its reason; the others go on", async () => {
+        const {e} = openMany([{id: "abc", ticked: true}, {id: "def"}],
+            {"GET /api/plugins/tweakui/export/7/abc": () => reply({detail: "This task has no orthophoto"}, 404)});
+        await flush();
+        expect(e.taskBoxes.abc.box.checked).toBe(false);
+        expect(e.taskBoxes.abc.box.disabled).toBe(true);
+        expect(e.taskBoxes.abc.note.textContent).toBe("This task has no orthophoto");
+        expect(e.error.hidden).toBe(true);
+        expect(e.result.textContent).toBe("Tick at least one task.");
+    });
+
+    test("a single listed task shows no Tasks list", async () => {
+        const {e} = openMany([{id: "abc", ticked: true}]);
+        await flush();
+        expect(e.tasksRow.hidden).toBe(true);
     });
 });

@@ -2437,10 +2437,9 @@ class TestAccess(TweakUITestCase):
         self.assertEqual(self.client.get(task_api).status_code, status.HTTP_200_OK)
 
 
-class TestOrthophotoExport(TweakUITestCase):
-    """2D Map > Advanced Orthophoto Export (export.py): the API's checks and figures on WebODM's orthophoto fixture
-    (212 x 212 px of RGBA at about 0.5 m, EPSG:32615), and the job (export.make) run directly, with its failures made
-    to happen through fake GDAL tools first on PATH"""
+class ExportTestCase(TweakUITestCase):
+    """2D Map > Advanced Orthophoto Export (export.py): a task (Field 7) with WebODM's orthophoto fixture (212 x 212
+    px of RGBA at about 0.5 m, EPSG:32615), the setting on, and the helpers of the export tests"""
 
     def setUp(self):
         super().setUp()
@@ -2547,6 +2546,12 @@ class TestOrthophotoExport(TweakUITestCase):
             pid = int(f.read().strip())
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
+
+
+
+class TestOrthophotoExport(ExportTestCase):
+    """Advanced Orthophoto Export of one task: the API's checks and figures, and the job (export.make) run directly,
+    with its failures made to happen through fake GDAL tools first on PATH"""
 
     # The API
 
@@ -2893,3 +2898,126 @@ class TestOrthophotoExport(TweakUITestCase):
             raise RuntimeError("result backend down")
         _p, result = self.make({"scale": 2, "format": "png"}, progress_callback=broken, should_cancel=broken)
         self.assertIn("file", result)
+
+
+class TestOrthophotoExportSeveral(ExportTestCase):
+    """Advanced Orthophoto Export, several tasks in one export (export.plan_many, api.ExportManyView): one CRS and
+    one pixel grid, the first task's; a task the area misses listed, not exported. Beside WebODM's fixture (Field 7):
+    Field 8, the fixture moved 30 m east at 0.3 m; Field 9, the fixture in Web Mercator; Far, 10 km away"""
+
+    def setUp(self):
+        super().setUp()
+        from osgeo import gdal
+        def moved(east, res=None):
+            def write(path):
+                bounds = [self.gt[0] + east, self.gt[3], self.gt[0] + east + 106, self.gt[3] - 106]
+                vrt = gdal.Translate("", self.raster, format="VRT", outputBounds=bounds)
+                return gdal.Warp(path, vrt, xRes=res, yRes=res, resampleAlg="average") if res else gdal.Translate(path, vrt)
+            return write
+        self.second = self.task_from("Field 8", moved(30, 0.3))
+        self.mercator = self.task_from("Field 9", lambda path: gdal.Warp(path, self.raster, dstSRS="EPSG:3857"))
+        self.far = self.task_from("Far", moved(10000))
+        self.many = "/api/plugins/tweakui/export/%s" % self.project.id
+
+    def task_from(self, name, write):
+        task = Task.objects.create(project=self.project, name=name, available_assets=["orthophoto.tif"])
+        path = task.assets_path("odm_orthophoto", "odm_orthophoto.tif")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        ds = write(path)
+        self.assertIsNotNone(ds, name)
+        ds = None  # written when closed
+        self.addCleanup(shutil.rmtree, task.task_path(), True)
+        return task
+
+    def plan_many(self, tasks, data):
+        return export.plan_many(self.project, [Task.objects.get(pk=t.pk) for t in tasks], data)
+
+    def post_many(self, data, client=None):
+        return (client or self.client).post(self.many, json.dumps(data), content_type="application/json")
+
+    def assertOnGrid(self, te, tr, origin):
+        for offset in ((te[0] - origin[0]) / tr[0], (origin[1] - te[3]) / tr[1]):
+            self.assertAlmostEqual(offset, round(offset), places=5)
+
+    def test_several_tasks_share_the_first_tasks_crs_resolution_and_pixel_grid(self):
+        area = self.rectangle(0.1, 0.1, 0.9, 0.9)
+        p = self.plan_many([self.task, self.second, self.mercator], {"area": area, "scale": 2})
+        self.assertEqual([part["task"] for part in p["parts"]], [str(self.task.id), str(self.second.id), str(self.mercator.id)])
+        first = p["job"]["parts"][0]
+        for part in p["job"]["parts"]:
+            self.assertEqual(part["tr"], first["tr"])
+            self.assertEqual(part["srs"], first["srs"])
+            self.assertOnGrid(part["te"], part["tr"], (self.gt[0], self.gt[3]))
+        # Field 8 is coarser (0.3 m): at 1 m it is averaged, as the others
+        self.assertEqual({part["resampling"] for part in p["job"]["parts"]}, {"average"})
+        self.assertEqual([part["crs"]["epsg"] for part in p["parts"]], [32615, 32615, 32615])
+        self.assertEqual(p["filename"], "Export-test-orthophoto-area-1m.zip")
+        self.assertEqual(p["estimated_bytes"], sum(part["estimated_bytes"] for part in p["parts"]))
+        self.assertEqual(p["missed"], [])
+
+    def test_a_task_the_area_misses_is_listed_and_left_out_and_none_inside_is_a_refusal(self):
+        p = self.plan_many([self.task, self.far], {"area": self.rectangle(0.2, 0.2, 0.6, 0.6)})
+        self.assertEqual([part["task"] for part in p["parts"]], [str(self.task.id)])
+        self.assertEqual(p["missed"], [{"task": "Far", "reason": "The area is outside the orthophoto"}])
+        res = self.post_many({"tasks": [str(self.far.id)], "area": self.rectangle(0.2, 0.2, 0.6, 0.6), "dry_run": True})
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(res.json()["detail"], "The area is outside every task's orthophoto")
+
+    def test_a_refusal_names_its_task_and_two_tasks_of_one_name_get_numbered_files(self):
+        with mock.patch.object(export, "JPEG_LIMIT", 100):
+            res = self.post_many({"tasks": [str(self.second.id), str(self.task.id)], "format": "jpg", "dry_run": True})
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(res.json()["detail"].startswith("Field 8: "), res.json())
+        Task.objects.filter(pk=self.second.pk).update(name="Field 7")
+        p = self.plan_many([self.task, self.second], {"scale": 4})
+        self.assertEqual([part["filename"] for part in p["parts"]], ["Field-7-orthophoto-2m.tif", "Field-7-orthophoto-2m-2.tif"])
+
+    def test_the_api_checks_every_task_and_the_setting(self):
+        res = self.post_many({"tasks": [str(self.task.id), str(self.second.id)], "scale": 4, "dry_run": True})
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content[:300])
+        self.assertEqual(len(res.json()["parts"]), 2)
+        self.assertNotIn("job", res.json())
+        self.assertEqual(self.post_many({"tasks": "x"}).json()["detail"], "tasks must be a list of task ids")
+        self.assertEqual(self.post_many({"tasks": []}).json()["detail"], "Choose at least one task")
+        other = Project.objects.create(owner=User.objects.get(username="testuser2"), name="Theirs")
+        theirs = Task.objects.create(project=other, name="Theirs")
+        self.assertEqual(self.post_many({"tasks": [str(self.task.id), str(theirs.id)]}).status_code, status.HTTP_404_NOT_FOUND)
+        mine = Project.objects.create(owner=self.user, name="Mine too")
+        elsewhere = Task.objects.create(project=mine, name="Elsewhere")
+        self.assertEqual(self.post_many({"tasks": [str(elsewhere.id)]}).status_code, status.HTTP_404_NOT_FOUND)
+        self.patch({"ortho_export": False})
+        self.assertEqual(self.post_many({"tasks": [str(self.task.id)]}).status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_an_export_of_several_tasks_starts_one_job(self):
+        with mock.patch("app.plugins.worker.run_function_async") as run:
+            run.return_value.task_id = "job-2"
+            res = self.post_many({"tasks": [str(self.task.id), str(self.second.id)], "scale": 4, "format": "png"})
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content[:300])
+        self.assertEqual(res.json()["celery_task_id"], "job-2")
+        self.assertEqual(res.json()["filename"], "Export-test-orthophoto-2m.zip")
+        job = run.call_args[0][1]
+        self.assertEqual(len(job["parts"]), 2)
+        self.assertGreater(res.json()["deadline"], job["deadline"])
+
+    def test_the_job_makes_each_tasks_file_on_one_grid_with_the_boundary_and_what_wasnt_exported(self):
+        from osgeo import gdal
+        p = self.plan_many([self.task, self.second, self.far], {"area": self.rectangle(0.1, 0.1, 0.9, 0.9), "scale": 2})
+        result = export.make(p["job"])
+        self.assertIn("file", result, result)
+        files = self.unzip(result)
+        self.assertEqual(sorted(files), ["Field-7-orthophoto-area-1m.tif", "Field-8-orthophoto-area-1m.tif",
+                                         "boundary.dxf", "boundary.geojson", "not-exported.txt"])
+        a, b = (gdal.Open(files[n]).GetGeoTransform() for n in ("Field-7-orthophoto-area-1m.tif", "Field-8-orthophoto-area-1m.tif"))
+        self.assertAlmostEqual(a[1], b[1])
+        for offset in ((b[0] - a[0]) / a[1], (a[3] - b[3]) / a[1]):
+            self.assertAlmostEqual(offset, round(offset), places=5)
+        with open(files["not-exported.txt"]) as f:
+            self.assertEqual(f.read(), "Not exported:\n- Far: The area is outside the orthophoto\n")
+        self.assertEqual(os.listdir(p["job"]["folder"]), ["Export-test-orthophoto-area-1m.zip"])
+
+    def test_a_failure_in_the_second_task_names_it_and_keeps_nothing(self):
+        self.fake_tools(gdalwarp='case "$PWD" in */part-2) echo "ERROR 1: broke" >&2; exit 1;; esac; exec %s "$@"'
+                        % shutil.which("gdalwarp"))
+        p = self.plan_many([self.task, self.second], {"scale": 2})
+        self.assertEqual(export.make(p["job"]), {"error": "Field 8: The export failed: gdalwarp failed (exit code 1): ERROR 1: broke"})
+        self.assertFalse(os.path.exists(p["job"]["folder"]))

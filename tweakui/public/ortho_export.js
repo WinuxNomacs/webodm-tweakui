@@ -9,7 +9,11 @@
     var node = typeof module === "object" && module.exports;
     var api = factory(node ? require("./core") : root.TweakUI);
     if (node) module.exports = api;
-    else if (root.document) root.TweakUI.feature(root, "ortho_export", api.start, {ready: true});
+    else if (root.document) {
+        // The dialog, for the 2D map's Export control (ortho_export_map.js, loaded next)
+        root.TweakUI.orthoExport = api;
+        root.TweakUI.feature(root, "ortho_export", api.start, {ready: true});
+    }
 })(typeof window !== "undefined" ? window : this, function (ui) {
     "use strict";
 
@@ -198,8 +202,10 @@
     }
 
     // The Export dialog for a task: builds it and shows it. deps: fetch, jQuery ($, for the modal), navigate(url),
-    // setTimeout, clearTimeout, now(). Returns its controller (for tests)
-    function openDialog(doc, win, ids, deps) {
+    // setTimeout, clearTimeout, now(). options (the 2D map's Export control): area (a GeoJSON Polygon in EPSG:4326),
+    // areaLabel, tasks ([{id, name, ticked, outside}] of ids.project): a Tasks list, and with several ticked one
+    // export of them all (one zip, on one pixel grid). Returns its controller (for tests)
+    function openDialog(doc, win, ids, deps, options) {
         deps = deps || {};
         var fetchFn = deps.fetch || function (url, options) { return win.fetch(url, options); };
         var $ = deps.$ !== undefined ? deps.$ : win.jQuery;
@@ -207,10 +213,43 @@
         var later = deps.setTimeout || function (fn, ms) { return win.setTimeout(fn, ms); };
         var cancelLater = deps.clearTimeout || function (t) { win.clearTimeout(t); };
         var now = deps.now || function () { return Date.now(); };
-        var api = "/api/plugins/tweakui/export/" + encodeURIComponent(ids.project) + "/" + encodeURIComponent(ids.task);
+        options = options || {};
+        var area = options.area || null;
+        var base = "/api/plugins/tweakui/export/" + encodeURIComponent(ids.project);
+        var tasks = (options.tasks && options.tasks.length ? options.tasks : [{id: ids.task, ticked: true}]).map(function (t) {
+            return {id: String(t.id), name: t.name || "", ticked: !!t.ticked && !t.outside, outside: !!t.outside};
+        });
+        if (!tasks.some(function (t) { return t.ticked; })) {
+            tasks.forEach(function (t) { t.ticked = t.id === String(ids.task); });
+        }
+
+        // The ticked tasks' ids, in the list's order (the first sets the grid of a several-task export)
+        function ticked() {
+            return tasks.filter(function (t) { return t.ticked; }).map(function (t) { return t.id; });
+        }
+        function several() {
+            return ticked().length > 1;
+        }
+        function taskApi(id) {
+            return base + "/" + encodeURIComponent(id);
+        }
+        // One task's export (phase 2's), or a project's for several
+        function endpoint() {
+            return several() ? base : taskApi(ticked()[0]);
+        }
+        function bodyOf(params, extra) {
+            var b = Object.assign({}, extra || {}, params);
+            if (area) b.area = area;
+            if (several()) b.tasks = ticked();
+            return b;
+        }
+        function nameOf(id) {
+            var t = tasks.filter(function (x) { return x.id === String(id); })[0];
+            return (t && t.name) || (infos[id] && infos[id].name) || String(id);
+        }
 
         var choices = load(win);
-        var info = null, natives = {}, dryTimer = null, drySeq = 0, job = null, closed = false;
+        var infos = {}, natives = {}, dryTimer = null, drySeq = 0, job = null, closed = false;
 
         // The markup: WebODM's FormDialog
         var modal = el(doc, "div", "modal form-dialog tweakui-export");
@@ -249,6 +288,34 @@
 
         var about = el(doc, "p", "tweakui-export-about");
         form.appendChild(about);
+
+        // Tasks: those whose orthophoto is on the map, the one under the area ticked, those it misses greyed
+        var tasksRow = row(doc, "Tasks:");
+        var taskBoxes = {};
+        tasks.forEach(function (t) {
+            var line = el(doc, "div", "checkbox tweakui-export-task" + (t.outside ? " disabled" : ""));
+            var label = el(doc, "label");
+            var box = el(doc, "input");
+            box.type = "checkbox";
+            box.checked = t.ticked;
+            box.disabled = t.outside;
+            var name = el(doc, "span", "tweakui-export-task-name", t.name || "…");
+            var note = el(doc, "span", "tweakui-export-task-note text-muted", t.outside ? "outside the area" : "");
+            label.appendChild(box);
+            label.appendChild(doc.createTextNode(" "));
+            label.appendChild(name);
+            label.appendChild(doc.createTextNode(" "));
+            label.appendChild(note);
+            line.appendChild(label);
+            tasksRow.body.appendChild(line);
+            taskBoxes[t.id] = {box: box, name: name, note: note};
+            box.addEventListener("change", ui.guard(NAME, function () {
+                t.ticked = box.checked;
+                tasksChanged();
+            }));
+        });
+        tasksRow.row.hidden = tasks.length < 2;
+        form.appendChild(tasksRow.row);
 
         // Size: the way, the box and its unit, the presets
         var sizeRow = row(doc, "Size:");
@@ -312,8 +379,11 @@
             formatSelect.appendChild(o);
         });
         var formatHint = el(doc, "p", "tweakui-export-hint");
+        var rgbHint = el(doc, "p", "tweakui-export-hint");
+        rgbHint.hidden = true;
         formatRow.body.appendChild(formatSelect);
         formatRow.body.appendChild(formatHint);
+        formatRow.body.appendChild(rgbHint);
         form.appendChild(formatRow.row);
 
         // Background
@@ -356,8 +426,13 @@
 
         // Showing the choices
 
+        // The full size in the chosen CRS, for the ticked tasks (a several-task export's first file)
+        function nativeKey() {
+            return (choices.crs === "custom" ? "epsg:" + choices.epsg : choices.crs) + "|" + ticked().join(",");
+        }
+
         function nativeNow() {
-            return natives[choices.crs === "custom" ? "epsg:" + choices.epsg : choices.crs] || null;
+            return natives[nativeKey()] || null;
         }
 
         function showError(text) {
@@ -421,10 +496,14 @@
             setResult("…", false);
             var seq = ++drySeq;
             dryTimer = later(ui.guard(NAME, function () {
-                request(doc, fetchFn, "POST", api, Object.assign({dry_run: true}, p.params)).then(ui.guard(NAME, function (r) {
+                request(doc, fetchFn, "POST", endpoint(), bodyOf(p.params, {dry_run: true})).then(ui.guard(NAME, function (r) {
                     if (seq !== drySeq || closed) return;
                     if (!r.ok) {
                         setResult(r.data.detail || "Error " + r.status, true);
+                        return;
+                    }
+                    if (r.data.parts) {
+                        setResult(manyLines(r.data), false);
                         return;
                     }
                     setResult(r.data.width + " x " + r.data.height + " px, about " + size(r.data.estimated_bytes) +
@@ -436,26 +515,48 @@
             }), DRY_DELAY);
         }
 
-        // The full size in another CRS (a dry run at full size there), then the size line
+        // A several-task dry run's lines: each task's size, the zip, the tasks the area misses
+        function manyLines(d) {
+            var lines = d.parts.map(function (part) {
+                return nameOf(part.task) + ": " + part.width + " x " + part.height + " px";
+            });
+            lines.push("About " + size(d.estimated_bytes) + " before compression: " + d.filename);
+            if (d.missed && d.missed.length) {
+                lines.push("Not exported: " + d.missed.map(function (m) {
+                    return m.task + " (" + m.reason.charAt(0).toLowerCase() + m.reason.slice(1) + ")";
+                }).join(", "));
+            }
+            return lines.join("\n");
+        }
+
+        // The full size in another CRS, or of the area, or of several tasks (a dry run at full size), then the size
+        // line
         function changed() {
             save(win, choices);
             render();
-            var key = choices.crs === "custom" ? "epsg:" + choices.epsg : choices.crs;
+            if (!ticked().length) {
+                setResult("Tick at least one task.", true);
+                return;
+            }
+            var key = nativeKey();
             if (natives[key] || (choices.crs === "custom" && !/^\d+$/.test(choices.epsg))) {
                 dryRun();
                 return;
             }
             var p = sizeParams({crs: choices.crs, epsg: choices.epsg, mode: "percent", value: "100"}, null);
             setResult("…", false);
-            request(doc, fetchFn, "POST", api, Object.assign({dry_run: true, format: "gtiff-raw"}, p.params || {}))
+            var seq = ++drySeq;
+            request(doc, fetchFn, "POST", endpoint(), bodyOf(p.params || {}, {dry_run: true, format: "gtiff-raw"}))
                 .then(ui.guard(NAME, function (r) {
                     if (closed) return;
                     if (!r.ok) {
-                        setResult(r.data.detail || "Error " + r.status, true);
+                        if (seq === drySeq) setResult(r.data.detail || "Error " + r.status, true);
                         return;
                     }
-                    natives[key] = {resolution: r.data.resolution, width: r.data.width, height: r.data.height,
+                    var first = r.data.parts ? r.data.parts[0] : r.data;
+                    natives[key] = {resolution: r.data.resolution, width: first.width, height: first.height,
                         units: r.data.units};
+                    if (seq !== drySeq) return;
                     render();
                     dryRun();
                 }), ui.guard(NAME, function () {
@@ -467,6 +568,7 @@
 
         function exporting(on) {
             [valueBox, crsSelect, epsgBox, formatSelect].forEach(function (c) { c.disabled = on; });
+            tasks.forEach(function (t) { taskBoxes[t.id].box.disabled = on || t.outside || !!(infos[t.id] && infos[t.id].error); });
             Object.keys(modeButtons).forEach(function (m) { modeButtons[m].disabled = on; });
             PRESETS.forEach(function (k) { presetButtons[k].disabled = on; });
             backgrounds.white.disabled = backgrounds.transparent.disabled = on;
@@ -536,7 +638,7 @@
             showError("");
             exporting(true);
             progress(null);
-            request(doc, fetchFn, "POST", api, p.params).then(ui.guard(NAME, function (r) {
+            request(doc, fetchFn, "POST", endpoint(), bodyOf(p.params)).then(ui.guard(NAME, function (r) {
                 if (closed) return;
                 if (!r.ok) {
                     exporting(false);
@@ -665,37 +767,71 @@
             modal.style.display = "block";
         }
 
-        request(doc, fetchFn, "GET", api).then(ui.guard(NAME, function (r) {
+        // The ticked tasks' orthophoto: the dialog's line, the CRS choice, the formats they all can take
+        function tasksChanged() {
+            var ids = ticked(), first = infos[ids[0]];
+            subtitle.textContent = ids.length > 1 ? ids.length + " tasks" : (first && first.name) || nameOf(ids[0] || "");
+            if (first && !first.error) {
+                CRS_CHOICES[0].label = (ids.length > 1 ? "The first task's: " : "The task's: ") + crsName(first.crs);
+                crsSelect.options[0].textContent = CRS_CHOICES[0].label;
+                var du = displayUnit(first.crs.units, first.resolution);
+                var line = first.width + " x " + first.height + " px at " + round(first.resolution * du.factor, 4) + " " +
+                    du.unit + ", " + crsName(first.crs) + (first.crop ? ". Cut to the task's crop." : ".");
+                if (ids.length > 1) line = "The first task's orthophoto: " + line;
+                else if (area) line = "The orthophoto: " + line;
+                about.textContent = (area && options.areaLabel ? options.areaLabel + ". " : "") + line;
+                if (!area && ids.length === 1 && !natives["task|" + ids[0]]) {
+                    natives["task|" + ids[0]] = {resolution: first.resolution, width: first.width, height: first.height,
+                        units: first.crs.units};
+                }
+            }
+            var plain = ids.filter(function (id) { return infos[id] && infos[id].rgb === false; });
+            for (var i = 0; i < formatSelect.options.length; i++) {
+                formatSelect.options[i].disabled = plain.length > 0 && formatSelect.options[i].value !== "gtiff-raw";
+            }
+            if (plain.length) choices.format = "gtiff-raw";
+            rgbHint.hidden = !plain.length;
+            rgbHint.textContent = ids.length > 1 ?
+                plain.map(nameOf).join(", ") + (plain.length > 1 ? " have" : " has") +
+                " no red, green and blue bands: only GeoTIFF (Raw) can take them all." :
+                "This orthophoto has no red, green and blue bands: only GeoTIFF (Raw) can take it.";
+            changed();
+        }
+
+        // Each listed task's orthophoto (its name, size and CRS), then the form for the ticked ones
+        Promise.all(tasks.map(function (t) {
+            return request(doc, fetchFn, "GET", taskApi(t.id)).then(function (r) {
+                infos[t.id] = r.ok ? r.data : {error: r.data.detail || "Error " + r.status};
+            }, function () {
+                infos[t.id] = {error: "No answer from the server"};
+            });
+        })).then(ui.guard(NAME, function () {
             if (closed) return;
             loading.hidden = true;
-            if (!r.ok) {
-                showError(r.data.detail || "Error " + r.status);
+            tasks.forEach(function (t) {
+                var info = infos[t.id], entry = taskBoxes[t.id];
+                if (info.error) {
+                    t.ticked = false;
+                    entry.box.checked = false;
+                    entry.box.disabled = true;
+                    entry.note.textContent = info.error;
+                } else if (!t.outside) {
+                    var du = displayUnit(info.crs.units, info.resolution);
+                    entry.note.textContent = round(info.resolution * du.factor, 4) + " " + du.unit;
+                }
+                entry.name.textContent = t.name || (info && info.name) || t.id;
+                if (info.name && !t.name) t.name = info.name;
+            });
+            var readable = tasks.some(function (t) { return !t.outside && !infos[t.id].error; });
+            if (!readable) {
+                var mine = infos[String(ids.task)] || infos[tasks[0].id];
+                showError(mine.error === "No answer from the server" ?
+                    "The orthophoto couldn't be read (no answer from the server)." : mine.error);
                 downloadButton.hidden = true;
                 return;
             }
-            info = r.data;
-            subtitle.textContent = info.name || "";
-            CRS_CHOICES[0].label = "The task's: " + crsName(info.crs);
-            crsSelect.options[0].textContent = CRS_CHOICES[0].label;
-            natives.task = {resolution: info.resolution, width: info.width, height: info.height, units: info.crs.units};
-            var du = displayUnit(info.crs.units, info.resolution);
-            about.textContent = info.width + " x " + info.height + " px at " + round(info.resolution * du.factor, 4) + " " +
-                du.unit + ", " + crsName(info.crs) + (info.crop ? ". Cut to the task's crop." : ".");
-            if (!info.rgb) {
-                for (var i = 0; i < formatSelect.options.length; i++) {
-                    formatSelect.options[i].disabled = formatSelect.options[i].value !== "gtiff-raw";
-                }
-                choices.format = "gtiff-raw";
-                formatRow.body.appendChild(el(doc, "p", "tweakui-export-hint",
-                    "This orthophoto has no red, green and blue bands: only GeoTIFF (Raw) can take it."));
-            }
             form.hidden = false;
-            changed();
-        }), ui.guard(NAME, function () {
-            if (closed) return;
-            loading.hidden = true;
-            showError("The orthophoto couldn't be read (no answer from the server).");
-            downloadButton.hidden = true;
+            tasksChanged();
         }));
         render();
 
@@ -704,10 +840,12 @@
                 formatSelect: formatSelect, result: result, error: error, about: about, downloadButton: downloadButton,
                 cancelButton: cancelButton, closeX: closeX, keepButton: keepButton, stopButton: stopButton, ask: ask,
                 actions: actions, modeButtons: modeButtons, presetButtons: presetButtons, backgrounds: backgrounds,
-                backgroundRow: backgroundRow.row, subtitle: subtitle, unit: unit}};
+                backgroundRow: backgroundRow.row, subtitle: subtitle, unit: unit, taskBoxes: taskBoxes,
+                tasksRow: tasksRow.row, rgbHint: rgbHint}};
     }
 
     function start(doc, win) {
+        if (!ui.settingsOf(win).ortho_export) return;
         var open = function (ids) { openDialog(doc, win, ids); };
         addEntries(doc, open);
         if (!win.MutationObserver) return;

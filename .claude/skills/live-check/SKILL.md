@@ -57,6 +57,22 @@ outside an area, and the zips' world file, `.prj` and boundary files.
 - A failure test that kills nothing (a mutation of `stop()`) leaves its fake tool running in `tw-webapp`: find it by
   its command line under `/proc` and stop it by PID.
 
+## Advanced Orthophoto Export on the 2D map (the Export control)
+
+- `node dev/export-map-check.js BASE USER PASSWORD OUTDIR TASK [PROJECT]` drives it at desktop and phone width (a
+  finger through CDP touch events) and prints what it saw; look at OUTDIR's screenshots. On 4.0.0: TestRGB's task
+  and project 1 (TestThermal and TestRGB overlap there).
+- 3.3.2: `python3 dev/export-import.py BASE USER PASSWORD ZIP` makes "Live check export" with two tasks from one
+  orthophoto zip (as above). WebODM's project map shows only one of two near-identical tasks, so run the map check
+  with `SKIP_PROJECT=1` and `node dev/export-several-check.js BASE USER PASSWORD OUTDIR TASK PROJECT` (the other
+  task through Ortho Overlays).
+- Open each several-task zip with GDAL (the pinned image, as `export-inspect.py`): every file's geotransform must be
+  the same grid.
+- Synthetic touch: the first tap after a CDP touch sequence is lost in headless Chromium, also after a plain pan
+  (the map check taps the panel's title first). Leaflet keeps a closed popup for its 200 ms fade: a press right after
+  closing one lands on it.
+- Afterwards, as for the engine: the project, the uploads and the `tweakui-export-*` folders in both workers.
+
 ## Before and afterwards
 
 Note what is there already: the user works on this server too. Give everything the check creates a name of its
