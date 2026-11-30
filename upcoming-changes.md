@@ -1633,7 +1633,35 @@ the plugin guidance):
 ## Release review 1.2.0 (asked in chat, 2026-11-30)
 
 Scope: what changed since `v1.1.0`: `export.py` (new), `api.py`'s export views, `features.py`, `plugin.py`'s admin
-hooks, `main.js`, `main.css`, `ortho_export.js` and `ortho_export_map.js` (new), `other_tasks.js`. In progress.
+hooks, `main.js`, `main.css`, `ortho_export.js` and `ortho_export_map.js` (new), `other_tasks.js`. The Python side read by a
+separate agent (findings 1 and 2 confirmed by hand), the browser side by hand.
+
+*Sound:* no injection into the GDAL commands (the CRS through a file, numbers formatted, fixed names), no SSRF, flat
+zip names, permissions (another project's task 404, withheld and anonymous off), CSRF, the job's deadline, cancel,
+disk-full and cleanup, UTF-8 writes, the admin hooks, no HTML built from names in the scripts.
+
+**Findings** (fixed on branch `release-review-1.2`, each test failing first):
+1. An area's dry run in a geographic CRS densified its outline in metres with a step in degrees: gigabytes of RAM in
+   the web process (1.6 GB for a 100 m square). Densify in the source's units.
+2. A task whose name starts with a dash or a non-Latin word ("- Field 3", "Поле 1") failed every export: WebODM's
+   file name starts with "-" and GDAL takes it as an option. Outputs passed as `./name`.
+3. A valid task crop could refuse every export: WebODM stores a MultiPolygon (3.3.2) or a self-touching ring
+   (4.1.0) that the drawn area's strict rules refuse. The crop read leniently (repaired, MultiPolygon taken).
+4. The disk check kept no reserve. **Decided:** an export must leave 10% of the disk free. **Decided:** no
+   withhold checkbox for admins (the user, 2026-11-30).
+5. XYZ in a geographic CRS rounded to 0.001°: 9 decimals there.
+6. Several tasks: the zip's boundary was clipped to the first task's crop: the drawn area instead.
+7. The dialog: a dry run answering just after Download re-enabled it, so a second click started an export nothing
+   could stop. The pending dry run stopped on Download.
+8. The several-task API looked up every id before its limit of 20: refused first.
+9. Malformed values (a list for `format`, a huge EPSG) gave a 500: refused with a sentence.
+10. Error messages could show server paths: file names only.
+11. Zipping ignored Stop; a geocentric or vertical EPSG gave a meaningless file: both handled.
+12. The composite step's rows bounded by the image's width.
+13. The dialog's loading line names the layer it reads.
+
+**Tile Cache and updates** (decided 2026-11-30): an update empties the Tile Cache (WebODM replaces the plugin folder
+it is kept in); the Install page and Tile Cache's docs say so.
 
 ## Release review (asked in chat, 2026-11-12)
 
