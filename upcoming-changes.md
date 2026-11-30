@@ -3,7 +3,10 @@
 ## Phases (current and upcoming)
 
 **Up next**
-- Nothing planned.
+- **Release 1.2.0** (asked in chat, 2026-11-30, decided) — the user: version 1.2.0; `"experimental": true` stays
+  ("experimenting with new features such as this is experimental by its very nature"). Steps: the release review of
+  what changed since 1.1.0 (see "Release review 1.2.0"), fixes on their own branches, then `release/1.2.0`, the
+  `release-check` skill, the upgrade rehearsal from 1.1.0, and the Windows app.
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -1626,6 +1629,11 @@ the plugin guidance):
 3. **The fallback link goes after Application**, last in Administration, where 4.1.0 puts plugin pages, so it is in
    the same place on every version.
 
+
+## Release review 1.2.0 (asked in chat, 2026-11-30)
+
+Scope: what changed since `v1.1.0`: `export.py` (new), `api.py`'s export views, `features.py`, `plugin.py`'s admin
+hooks, `main.js`, `main.css`, `ortho_export.js` and `ortho_export_map.js` (new), `other_tasks.js`. In progress.
 
 ## Release review (asked in chat, 2026-11-12)
 
