@@ -3,7 +3,7 @@
 ## Phases (current and upcoming)
 
 **Up next**
-- Nothing planned: the user pushes `main` and tags `v1.2.0` (see Done, "Release 1.2.0").
+- Nothing planned.
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -36,6 +36,8 @@
   restarted: everything kept, `ortho_export` added off; `dev/sweep.js` (new) clean on every page, desktop and phone;
   the stack left as found (its data stores restored and compared). WebODM's Windows app (4.1.0) upgraded to 1.2.0:
   the sweep clean, every export through the API, a Lat/Lon area dry run in 0.19 s, XYZ in degrees with nine decimals.
+  Published 2026-11-30: `main` and tag `v1.2.0` pushed (docs site deployed), the GitHub release with the zip, and
+  WebODM-Plugins PR #19 (`directory.json`), merged; plugins.webodm.org lists 1.2.0.
 - **Advanced Map Export on WebODM's Windows app** (2026-11-30, the check after phases 1 to 4) — branch
   `windows-export-check`. The app is now WebODM 4.1.0, with GDAL 3.13.3 (the stacks: 3.8.4, 3.4.1). Every area
   export failed there: GDAL 3.13's `ogr2ogr` stops on the boundary's `name` field, which DXF can't hold, where older
