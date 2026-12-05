@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Tested on WebODM 4.1.1 too.
+
+### 3D Map
+
+- **Source Frames** and **Zoom to Pointer** no longer pick a part of the textured model that the task's crop
+  hides: WebODM 4.1.1 streams the textured model and crops it as it is drawn, so those parts were still under the
+  pointer.
+
 ## 1.2.0 (2026-11-30)
 
 Runs on WebODM 3.3.2 and later (tested on 3.3.2, 4.0.0 and 4.1.0, and on WebODM's Windows app). Updating empties

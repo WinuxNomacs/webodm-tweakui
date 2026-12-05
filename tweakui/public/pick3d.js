@@ -44,9 +44,26 @@
         viewer.scene.scene.traverseVisible(function (o) {
             if (o.isMesh && !skipped(o, Potree)) meshes.push(o);
         });
-        var hits = raycaster.intersectObjects(meshes, false);
+        var hits = raycaster.intersectObjects(meshes, false).filter(function (h) { return !croppedOut(h); });
         if (hits.length && (!best || hits[0].distance < best.distance)) best = {point: hits[0].point, distance: hits[0].distance};
         return best;
+    }
+
+    // Whether a hit is on a part of WebODM 4.1.1's streamed textured model (an NXTObject) that the task's crop hides:
+    // the crop is applied as it is drawn, so its triangles are still there. Its cropVertices are in the coordinates
+    // of the object's parent (ModelView's modelRoot), as the drawing tests them. The GLB model comes cropped
+    function croppedOut(hit) {
+        var nxt = hit.object;
+        while (nxt && !nxt.isNXTObject) nxt = nxt.parent;
+        var crop = nxt && nxt.cropVertices;
+        if (!crop || crop.length < 3) return false;
+        var p = nxt.parent ? nxt.parent.worldToLocal(hit.point.clone()) : hit.point;
+        var inside = false;
+        for (var i = 0, j = crop.length - 1; i < crop.length; j = i++) {
+            var a = crop[i], b = crop[j];
+            if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+        }
+        return !inside;
     }
 
     // Calls back with the 3D view's Potree viewer and its action buttons' row, once WebODM's 3D page has both
