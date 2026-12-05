@@ -3,7 +3,7 @@
 ## Phases (current and upcoming)
 
 **Up next**
-- Nothing planned.
+- **WebODM 4.1.1 compatibility** (planned 2026-12-05) — see "WebODM 4.1.1 compatibility".
 
 **Waiting on the requester**
 - **Advanced Map Export: size in metres** — an outside user's request (2026-12-05); we asked what they mean before planning, the user's decision. See "Advanced Map Export: size in metres".
@@ -1084,6 +1084,54 @@
   - Checkouts: `ignored/WebODM` at `v4.0.0` (was `master`), worktree `ignored/WebODM-3.3.2`, `ignored/WebODM-Docs`.
 
 
+
+## WebODM 4.1.1 compatibility (asked in chat, 2026-12-05)
+
+WebODM 4.1.1 was released 2026-12-02 (images on Docker Hub: `webodm/webodm_webapp:4.1.1`, index digest
+`sha256:ccdd3d46cbc5b5517d19238ba980642468a668e68532ba1bb0434a1450bc10da`; the db image is unchanged, `webodm_db:18`;
+`docker-compose.yml` unchanged). `master` has one commit past it (a loading-progress ratio), not released.
+
+What changed, read from `git diff v4.1.0..v4.1.1` (nothing checked live yet):
+- **The 2D map didn't change.** The map-speed tweaks (2D Map > Tile Cache, Preload Tile Panning, Keep More Tiles,
+  Fade-in Speed, Fewer Tile Requests) need no new approach.
+- **No caching by default** (PR #2085, `app/middleware.py` `CacheControlMiddleware`): any Django response without a
+  `Cache-Control` header gets `add_never_cache_headers` (`max-age=0, no-cache, no-store, must-revalidate`, `private`
+  on newer Django). Plugin public files (`/plugins/<name>/...`, `app/plugins/views.py` through
+  `django.views.static.serve`) have none, so browsers refetch TweakUI's scripts and CSS (25 files, about 555 KB
+  uncompressed, only the enabled features' load) on every page, and the settings page's previews (32, about 3 MB)
+  on every visit. TweakUI's own views that set the header (tile cache, theme.css, settings.js) are unaffected. A
+  plugin's mount points are tried before its public files, so a TweakUI view could serve them with a header of its own.
+- **Streaming textured model** (PR #2086): the 3D view loads the textured model as `THREE.NXTObject` (vendor
+  `nxt-three.min.js`, a `THREE.LOD` whose nodes are plain `Mesh`es, raycastable only while visible; the object's own
+  `raycast` is a no-op), falling back to the GLB. `pick3d.js` (Source Frames 3D, Zoom to Pointer) collects visible
+  meshes, so it should still hit it. Suspected, to check: a node partly replaced by finer ones draws only some
+  patches (geometry groups), but a single-material mesh's raycast ignores groups, so its hidden coarse triangles
+  may answer; the task's crop is applied in the shader (`cropVertices` uniform), so cropped-away parts may answer too.
+  While the model streams, WebODM sets `Potree.maxNodesLoading` to 1 (relevant to "Map speed: 3D Point Budget").
+- jQuery UI, jstree, dat.gui and Potree's i18next copy removed (PR #2084): TweakUI uses none (grep).
+
+**Decided (the user, 2026-12-05)**: the 8005 stack moves to 4.1.1 (4.1.0 stays covered by WebODM's Windows app,
+on the same TweakUI path); the caching is measured first, and what to do about it decided after.
+
+Steps, on branch `webodm-4.1.1`:
+1. **Measure 4.1.0 first**, before the stack moves: headless Chromium with the dev account, every TweakUI feature
+   on, a cold and a warm load of the Dashboard, a task's 2D map, its 3D view and the settings page: requests and
+   bytes for `/plugins/tweakui/`, and load time. Kept as a script in `dev/` for the rerun.
+2. **Move the stack**: `ignored/WebODM` to `v4.1.1`, `dev/webodm.sh` 4.1.1 with its digests (webapp from Docker Hub,
+   the rest as 4.1.0's unless 4.1.1's compose changes them), the checkout guard; `dev/compose.yml`, CLAUDE.md,
+   README, `docs/` ("tested on"), skills and `dev/` scripts say 4.1.1 (`grep -rn "4\.1\.0"`; keep the lines that are about
+   4.1.0's hooks, which 4.1.1 has too).
+3. **Checks on 4.1.1**: Django `test_tweakui` and WebODM's `app.tests.test_plugins`, the selector check,
+   `dev/sweep.js` on every page (desktop and phone); 3.3.2 as before a merge.
+4. **3D picking on the streamed model**: live, on a task with a textured model, with and without a crop: Source
+   Frames 3D and Zoom to Pointer picking on the model, the picked point compared with the point cloud's under the
+   same pixel, after the model has refined; over a crop's cut-away part. If coarse or cropped triangles answer, fix
+   `pick3d.js` (only the drawn groups of an NXT node; a hit outside the crop skipped), with a Jest test seen failing
+   first; and the GLB fallback still picks.
+5. **Measure 4.1.1** with step 1's script, and bring the numbers to the user to decide: TweakUI's own view for its
+   public files (revalidate with `no-cache`, or cache versioned URLs), a report to WebODM, or nothing. Whatever is
+   built is its own step, planned then (a path-traversal-safe serve: Django's `serve` with the public folder as root).
+6. CHANGELOG (Unreleased: tested on 4.1.1), memory's stack note; merge after the full suite on both stacks.
 
 ## Advanced Map Export: size in metres (an outside user's request, 2026-12-05)
 
