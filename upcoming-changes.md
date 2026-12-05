@@ -5,6 +5,9 @@
 **Up next**
 - Nothing planned.
 
+**Waiting on the requester**
+- **Advanced Map Export: size in metres** — an outside user's request (2026-12-05); we asked what they mean before planning, the user's decision. See "Advanced Map Export: size in metres".
+
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
 
@@ -1081,6 +1084,31 @@
   - Checkouts: `ignored/WebODM` at `v4.0.0` (was `master`), worktree `ignored/WebODM-3.3.2`, `ignored/WebODM-Docs`.
 
 
+
+## Advanced Map Export: size in metres (an outside user's request, 2026-12-05)
+
+Request: "it enables doing almost what I need to export at a select resolution ... for my use case would be easier
+to set the size in meters instead of pixel (it's just a simple math with pixels and cm/pixels)".
+
+Today the Export dialog sizes by Resolution, Percent or Longest Side (px) and its result line shows "W x H px"; the
+2D map's Export panel draws an area by dragging and shows only its area (m², ha). No ground dimensions anywhere.
+
+Our reading: metres = px x cm/px with the resolution fixed means the metres are the export's ground extent, so they
+want an area of a given size (a 100 x 100 m piece) at a chosen resolution. A fourth Size way can't do it (with the
+extent fixed, metres don't set the resolution). The user decided (2026-12-05) to ask the requester first: what they
+export, in which CRS, whether the size must be exact (tiles edge to edge), one area or many tiles; and pointed them
+to the map's Export button.
+
+Candidates, if the answer confirms the reading:
+- A. 2D map > Export panel: type a rectangle's Width x Height (a circle's radius) in m or ft (unit system); the
+  panel line reads "Rectangle, 100 x 80 m, 0.8 ha". Browser-only (`destination`/`distance` in `ortho_export_map.js`).
+- B. Export dialog: the ground size next to the pixels, "2000 x 1600 px (100 x 80 m)", returned by the dry run
+  (`export.py` `plan`), metres worked out on the server so a CRS in degrees works too.
+- C. Exact tiles: a typed rectangle sent as centre + width x height and the box built in the output CRS by `plan`. A
+  lat/lon-aligned rectangle is turned by grid convergence in UTM or State Plane, so the file comes out a little
+  larger, with blank slivers.
+
+Open: the requester's answer; then A, B, C with the user.
 
 ## Orthophoto Export (asked in chat, 2026-11-30)
 
