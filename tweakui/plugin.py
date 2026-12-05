@@ -1,6 +1,7 @@
 from django.contrib.auth.decorators import login_required
-from django.http import HttpResponseForbidden, HttpResponseRedirect
+from django.http import Http404, HttpResponseForbidden, HttpResponseRedirect
 from django.shortcuts import render
+from django.views.static import serve
 from django.utils.translation import gettext_lazy as _
 
 from app.plugins import Menu, MountPoint, PluginBase
@@ -110,6 +111,16 @@ class Plugin(PluginBase):
         def published_page(request):
             return HttpResponseRedirect("/plugins/{}/admin/#published-themes".format(self.get_name()))
 
+        # public/'s files, as WebODM serves them (Django's static serve, which keeps a path inside the folder and
+        # answers If-Modified-Since), told to be kept and asked again on each page: WebODM 4.1.1 answers "no-store" for
+        # what has no Cache-Control, so browsers fetched every script on every page. Last: the views above come first
+        def public_file(request, path):
+            if not self.serve_public_assets(request):
+                raise Http404()
+            response = serve(request, path, document_root=self.get_path("public"))
+            response["Cache-Control"] = "no-cache"
+            return response
+
         return [
             MountPoint("$", settings_page),
             MountPoint(r"admin/$", admin_page),
@@ -118,6 +129,7 @@ class Plugin(PluginBase):
             MountPoint(r"performance/$", performance_page),
             MountPoint(r"settings\.js$", settings_script),
             MountPoint(r"theme\.css$", themes.theme_css),
+            MountPoint(r"(?P<path>.+)$", public_file),
         ]
 
     def api_mount_points(self):

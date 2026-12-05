@@ -1,8 +1,9 @@
 // How much TweakUI's files cost a page load (the WebODM 4.1.1 compatibility phase: 4.1.1 answers "no-store" for
 // every response without a Cache-Control header, plugin files included). Every boolean setting on, then for each
 // page a cold load (a new browser context, empty cache) and two warm ones (the same context): the requests under
-// /plugins/tweakui/, how many came from the browser's cache or were revalidated (304), the bytes over the wire, the
-// Cache-Control they were answered with, and the time to the load event. Puts the account's settings back.
+// /plugins/tweakui/, how many came from the browser's cache without asking, the bytes over the wire (a file
+// revalidated, which Chrome reports as a 200 from its cache, costs only its headers), the Cache-Control they were
+// answered with, and the time to the load event. Puts the account's settings back.
 //   node dev/load-measure.js BASE USER PASSWORD [PROJECT/TASK] > out.json
 // Without PROJECT/TASK: the first completed task with an orthophoto and a textured model.
 const path = require("path");
@@ -100,7 +101,6 @@ async function load(context, url) {
         loadMs,
         requests: list.length,
         fromCache: list.filter(r => r.cache).length,
-        revalidated: list.filter(r => r.status === 304).length,
         bytes: list.reduce((n, r) => n + (r.bytes || 0), 0),
         cacheControl: controls
     };

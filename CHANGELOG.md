@@ -4,6 +4,10 @@
 
 Tested on WebODM 4.1.1 too.
 
+- **Faster pages on WebODM 4.1.1**: 4.1.1 tells browsers not to keep plugins' files, so every page downloaded all of
+  TweakUI's scripts again (about 400 KB, 1.3 MB on the settings page). TweakUI now serves them itself, kept by the
+  browser and checked for changes on each page (about 10 KB).
+
 ### 3D Map
 
 - **Source Frames** and **Zoom to Pointer** no longer pick a part of the textured model that the task's crop
