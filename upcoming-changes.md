@@ -3,7 +3,10 @@
 ## Phases (current and upcoming)
 
 **Up next**
-- **WebODM 4.1.1 compatibility** (planned 2026-12-05) — see "WebODM 4.1.1 compatibility".
+- **3D picks ignore the point cloud's crop** (found in the 4.1.1 phase, 2026-12-05; the user: fix it on its own
+  branch) — Potree's point-cloud pick in `pick3d.js` lands on the cut-away cloud of a cropped task (it stays pickable
+  at zero opacity under the textured model). Skip such a hit as `croppedOut` does for the model, with a test and a
+  live check on 4.1.1 and 3.3.2 (a task imported there). See "WebODM 4.1.1 compatibility", Progress.
 
 **Waiting on the requester**
 - **Advanced Map Export: size in metres** — an outside user's request (2026-12-05); we asked what they mean before planning, the user's decision. See "Advanced Map Export: size in metres".
@@ -28,6 +31,13 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **WebODM 4.1.1 compatibility** (2026-12-05) — branch `webodm-4.1.1`: the 8005 stack on 4.1.1 (`dev/webodm.sh`,
+  docs, skills, scripts); `plugin.py` `public_file` (public/ with `Cache-Control: no-cache`, the last mount point),
+  tests `test_the_public_files_are_kept_by_the_browser_and_asked_again_on_each_page`,
+  `test_only_files_inside_the_public_folder_are_served`; `pick3d.js` `croppedOut` (the streamed model's crop),
+  `__tests__/pick3d.test.js`; `dev/load-measure.js`. Checks: Django 238 on 4.1.1 and 237 on 3.3.2 (with WebODM's
+  `test_plugins`), Jest 502, ESLint, Ruff, docs build, the selector check, `dev/sweep.js`. See "WebODM 4.1.1
+  compatibility".
 - **Release 1.2.0** (2026-11-30; the user: version 1.2.0, still experimental) — branch `release/1.2.0`: manifest
   1.2.0, CHANGELOG `1.2.0 (2026-11-30)`, README's update steps. `dist/tweakui-1.2.0.zip`, sha256
   `4e7ed2fd3efb7f72c40b4978ab00727625715eacdc77932370ef1d0bd972643c`. Before it, the release review (see "Release
@@ -1158,7 +1168,14 @@ Steps, on branch `webodm-4.1.1`:
   WebODM's crop on the cloud too (38 of 38 picks on the cut-away half hit the cloud, which stays pickable at zero
   opacity under the textured model). Potree's build is unchanged since 4.1.0, so this is older than 4.1.1 (not yet
   confirmed on 3.3.2, which has no task with a point cloud): its own fix, on its own branch, if the user wants it.
-- Open: what to do about the caching (the user, from the numbers above).
+- Decided (the user, 2026-12-05): TweakUI's own view, revalidating; the point-cloud crop fixed on its own branch.
+- Built: `plugin.py` `public_file`, the last mount point: Django's `serve` on `public/` (a path out of it answers
+  400, a missing file 404) with `Cache-Control: no-cache`, kept on a 304. Measured again on 4.1.1: a warm load
+  about 10 KB (Dashboard, 2D map, 3D view) and 114 KB on the settings page (its HTML), from 418 KB and 1.34 MB.
+  `dev/load-measure.js`'s 304 count was dropped: Chrome reports a revalidated file as a 200 from its cache.
+- One `dev/sweep.js` run on 4.1.1 after the view reported 24 problems, not captured; four runs since are clean and
+  the server log shows only the expected thumbnail 404. Unexplained.
+- Merged 2026-12-05.
 
 ## Advanced Map Export: size in metres (an outside user's request, 2026-12-05)
 
