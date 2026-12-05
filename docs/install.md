@@ -2,7 +2,7 @@
 
 ## Requirements
 
-WebODM 3.3.2 or later (tested on 3.3.2, 4.0.0 and 4.1.0).
+WebODM 3.3.2 or later (tested on 3.3.2, 4.0.0, 4.1.0 and 4.1.1).
 
 ## Installing
 

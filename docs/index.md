@@ -47,4 +47,4 @@ full size. On a phone the screenshot is a **Preview** link under the description
 
 Every feature is off until you turn it on, except the theme menu.
 
-**Status: experimental.** TweakUI runs on WebODM 3.3.2 or later (tested on 3.3.2, 4.0.0 and 4.1.0).
+**Status: experimental.** TweakUI runs on WebODM 3.3.2 or later (tested on 3.3.2, 4.0.0, 4.1.0 and 4.1.1).

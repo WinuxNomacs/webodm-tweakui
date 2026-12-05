@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A WebODM checkout in dev mode, with this repo's plugin mounted (see dev/compose.yml).
 #   [TW_WEBODM=3.3.2] [TW_GPU=auto|1|0] dev/webodm.sh up | down | logs [service] | ps | <any docker compose command>
-# WebODM 4.1.0 (the default): ignored/WebODM, port 8005, livereload 35734, containers tw-webapp, tw-worker, ...,
+# WebODM 4.1.1 (the default): ignored/WebODM, port 8005, livereload 35734, containers tw-webapp, tw-worker, ...,
 # project and volumes webodm-tweakui. WebODM 3.3.2 (TW_WEBODM=3.3.2): ignored/WebODM-3.3.2 (a worktree of it), port
 # 8006, livereload 35735, containers tw3-webapp, tw3-worker, ..., project and volumes webodm-tweakui-332.
 # The processing node uses the GPU when there is one (TW_GPU=auto, the default: an NVIDIA GPU that nvidia-smi lists
@@ -12,10 +12,10 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 # Each version's images, pinned by digest: a tag can be pushed again (3.3.2 was, on 2026-11-04), and a local
 # `latest` tag can be another build (a fork's). Upgrading: move ignored/WebODM to the new tag, pull its images,
 # move the digests here, `dev/webodm.sh up`, run the tests.
-case "${TW_WEBODM:=4.1.0}" in
-    4.1.0)
+case "${TW_WEBODM:=4.1.1}" in
+    4.1.1)
         webodm="$repo/ignored/WebODM" project=webodm-tweakui TW_PREFIX=tw port=8005 livereload=35734
-        export TW_WEBAPP_IMAGE=webodm/webodm_webapp@sha256:e26e23a669206e4cc84d7950e01f5967b7d50d9ca2cafee975fa4f02d84af84b
+        export TW_WEBAPP_IMAGE=webodm/webodm_webapp@sha256:ccdd3d46cbc5b5517d19238ba980642468a668e68532ba1bb0434a1450bc10da
         export TW_DB_IMAGE=webodm/webodm_db@sha256:6d43e32ec24c388c5d5975bf6462d21abd6959af3c43d146a2473c1db4d5019c
         export TW_BROKER_IMAGE=valkey/valkey@sha256:bf09d58e96d6b4524a15396b65b242bbe18beebbcc15a04d8ee75ddac62fae0b
         export TW_NODE_IMAGE=webodm/nodeodx@sha256:f3621054cec0829ff8d94272fa4ec9138621f034135ff9a792fe309bd7d964ad ;;
@@ -25,10 +25,10 @@ case "${TW_WEBODM:=4.1.0}" in
         export TW_DB_IMAGE=webodm/webodm_db@sha256:03f18ec0089325ec2b8975ba1781277bcdc212b6d86c9de33f6409d313e90430
         export TW_BROKER_IMAGE=redis:7.0.10
         export TW_NODE_IMAGE=webodm/nodeodx@sha256:d75a3957076af0efbbbd03a6c6d753b29802b9f1715235b42c5d7154ba68fa55 ;;
-    *) echo "TW_WEBODM: 4.1.0 or 3.3.2" >&2; exit 1 ;;
+    *) echo "TW_WEBODM: 4.1.1 or 3.3.2" >&2; exit 1 ;;
 esac
 # WebODM's GPU node (webodm/nodeodx:gpu). There is one GPU tag, the latest build, used by both versions (the node is
-# separate from WebODM: 3.3.2 already talks to a NodeODX 2.4.0 node, as 4.1.0 does).
+# separate from WebODM: 3.3.2 already talks to a NodeODX 2.4.0 node, as 4.1.1 does).
 gpu_node_image=webodm/nodeodx@sha256:77e913d50929885678b59cf7c0d82aa04289887a025d0516737e5c0f701bedf3
 case "${TW_GPU:=auto}" in
     auto) if nvidia-smi -L >/dev/null 2>&1 && docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia

@@ -17,7 +17,7 @@ own:
 - **No hard-coded colours.** Use WebODM's theme classes and variables (`theme-background-highlight`, `theme-border`,
   ...), so your tweak follows every theme.
 - **Plain ES5 scripts with no build step.** A contributor needs no bundler. Python may use only modules in WebODM's
-  `requirements.txt`, and must run on WebODM 3.3.2 (Python 3.9, Django 2.2) to 4.1.0 (Python 3.14, Django 5.2).
+  `requirements.txt`, and must run on WebODM 3.3.2 (Python 3.9, Django 2.2) to 4.1.1 (Python 3.14, Django 5.2).
 - **Look like WebODM and work on a phone.** Names in the interface use Title Case ("Scale Bar"); descriptions and
   messages are sentences.
 
@@ -238,7 +238,7 @@ A tweak that needs something else uses page elements instead, and lists them in 
 - `.venv/bin/ruff check .` (Ruff), if you changed Python.
 - The Django tests in the dev container, on both WebODM versions:
   - `docker exec -w /webodm tw-webapp python manage.py test --noinput coreplugins.tweakui.tests.test_tweakui`
-    (4.1.0).
+    (4.1.1).
   - The same in `tw3-webapp` (3.3.2, started with `TW_WEBODM=3.3.2 dev/webodm.sh up`).
 - `npm run docs:build`, if you changed the documentation.
 - Your tweak, tried in WebODM with its setting on and off.

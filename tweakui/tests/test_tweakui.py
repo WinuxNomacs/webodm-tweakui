@@ -129,6 +129,27 @@ class TestThePlugin(TweakUITestCase):
             res = self.client.get("/plugins/tweakui/" + name)
             self.assertEqual(res.status_code, status.HTTP_200_OK, name)
 
+    def test_the_public_files_are_kept_by_the_browser_and_asked_again_on_each_page(self):
+        # WebODM 4.1.1 answers "no-store" for whatever has no Cache-Control, its plugins' public files included
+        for client in (self.client, Client()):
+            for name in ("main.js", "main.css", "vendor/split/split.js", "previews/admin.webp"):
+                res = client.get("/plugins/tweakui/" + name)
+                self.assertEqual(res.status_code, status.HTTP_200_OK, name)
+                self.assertEqual(res["Cache-Control"], "no-cache", name)
+                again = client.get("/plugins/tweakui/" + name, HTTP_IF_MODIFIED_SINCE=res["Last-Modified"])
+                self.assertEqual(again.status_code, status.HTTP_304_NOT_MODIFIED, name)
+                self.assertEqual(again["Cache-Control"], "no-cache", name)
+        # The views keep their own
+        self.assertEqual(self.client.get("/plugins/tweakui/settings.js")["Cache-Control"], "no-store")
+        self.assertEqual(self.client.get("/plugins/tweakui/theme.css")["Cache-Control"], "no-store")
+
+    def test_only_files_inside_the_public_folder_are_served(self):
+        for path in ("missing.js", "..%2fplugin.py", "%2e%2e/plugin.py", "vendor/..%2f..%2fplugin.py", "%2fetc%2fpasswd"):
+            res = self.client.get("/plugins/tweakui/" + path)
+            # Django's static serve refuses a path out of the folder (400) as it does a missing file (404)
+            self.assertIn(res.status_code, (status.HTTP_400_BAD_REQUEST, status.HTTP_404_NOT_FOUND), path)
+            self.assertNotIn(b"class Plugin", b"".join(res) if res.streaming else res.content, path)
+
     def test_the_side_menu_has_a_tweakui_item_linking_to_the_settings_page(self):
         res = self.client.get("/dashboard/")
         self.assertContains(res, 'href="/plugins/tweakui/"')
