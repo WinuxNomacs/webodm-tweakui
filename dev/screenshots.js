@@ -1,5 +1,5 @@
 // Retakes the screenshots of TweakUI's features (the settings page's previews and the docs' images) from a running
-// WebODM: `TW_USER=... TW_PASSWORD=... npm run screenshots [-- name ...]`, by default against the 4.1.0 dev server
+// WebODM: `TW_USER=... TW_PASSWORD=... npm run screenshots [-- name ...]`, by default against the 4.1.1 dev server
 // (TW_BASE=http://localhost:8005). It uses the account's own data, read only: the first completed task with an
 // orthophoto and a textured model (or TW_TASK=<project>/<task>). It turns on the settings each shot needs and puts
 // the account's settings back afterwards, also after a failure; a shot that has to add something (theme-published,

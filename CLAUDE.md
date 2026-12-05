@@ -24,10 +24,11 @@ It is committed and public: nothing private, nothing true only on one machine. K
     async work through `run_function_async` (`app/plugins/worker.py`).
   - The manifest says `"experimental": true` until the user decides otherwise; licence AGPL-3.0.
   - The guide's "no tests unless asked" does not apply: the user's rules ask for tests.
-- **WebODM 3.3.2 to 4.1.0**: 3.3.2 is Python 3.9, Django 2.2, DRF 3.13, Postgres 9.5 with PostGIS; 4.0.0 and 4.1.0
+- **WebODM 3.3.2 to 4.1.1**: 3.3.2 is Python 3.9, Django 2.2, DRF 3.13, Postgres 9.5 with PostGIS; 4.0.0 to 4.1.1
   are Python 3.14, Django 5.2, DRF 3.18, Postgres 18 without GIS. The plugin's code runs unchanged on all: Ruff
-  targets py39 (the oldest), and every change is tested on the 3.3.2 and 4.1.0 stacks before a merge (4.0.0 differs
-  from 4.1.0 only in lacking its plugin hooks, where it takes 3.3.2's path).
+  targets py39 (the oldest), and every change is tested on the 3.3.2 and 4.1.1 stacks before a merge (4.0.0 differs
+  from 4.1.x only in lacking its plugin hooks, where it takes 3.3.2's path; 4.1.1 adds no-cache headers on every
+  response without one and streams the textured model).
 - **Never push and never tag.** A pushed `v*` tag publishes the docs site (`.github/workflows/docs.yml`, which
   also runs by hand); no other workflow runs. A release: Claude prepares a `release/X.Y.Z` branch (manifest
   version, `CHANGELOG.md`, `README.md`, `docs/`), builds the zip with `dev/package.sh`
@@ -54,11 +55,11 @@ It is committed and public: nothing private, nothing true only on one machine. K
 ## Dev environment
 
 - `ignored/WebODM` is a checkout of https://github.com/WebODM/WebODM (ignored by git), at the commit the pinned
-  image was built from (tag `v4.1.0`), and `ignored/WebODM-3.3.2` a worktree of it at `v3.3.2`
+  image was built from (tag `v4.1.1`), and `ignored/WebODM-3.3.2` a worktree of it at `v3.3.2`
   (`git -C ignored/WebODM worktree add ../WebODM-3.3.2 v3.3.2`). The dev servers run those checkouts, so a branch
   checked out there (a PR to WebODM) is live. `ignored/WebODM-Docs` is https://github.com/WebODM/Docs and
   `ignored/WebODM-Plugins` https://github.com/WebODM/WebODM-Plugins (the directory and its guidance).
-- `dev/webodm.sh up | down | logs [service] | ps` runs WebODM 4.1.0 in dev mode with `tweakui/` mounted as
+- `dev/webodm.sh up | down | logs [service] | ps` runs WebODM 4.1.1 in dev mode with `tweakui/` mounted as
   `/webodm/coreplugins/tweakui`, on http://localhost:8005, containers `tw-webapp`, `tw-worker`, `tw-db`,
   `tw-broker`, `tw-node-odx-1`, project and volumes `webodm-tweakui`, so it runs beside other WebODMs (ports
   8000–8004 are other plugins' stacks). `TW_WEBODM=3.3.2 dev/webodm.sh ...` runs 3.3.2 alike on
@@ -82,7 +83,7 @@ It is committed and public: nothing private, nothing true only on one machine. K
   desktop mode (no header bar: the Theme and Units menus go in the side menu, `window.TweakUI.desktop`). Python reads files as cp1252 there unless told
   `encoding="utf-8"`. TweakUI is installed from the zip; a newer one goes in with `upgrade=1` (the `release-check`
   skill), and the user restarts WebODM for Python and template changes: never restart it yourself. Django tests
-  don't run there; the Docker 4.1.0 stack covers the same Python, Django and Postgres, but not its GDAL tools
+  don't run there; the Docker 4.1.1 stack covers the same Python, Django and Postgres, but not its GDAL tools
   (3.13 there, 3.8 and 3.4 in the stacks): an export's GDAL commands are checked there too.
 - Host tools: `uv venv --python 3.9 .venv && uv pip install -r requirements-dev.txt` (Django and DRF for the IDE,
   Ruff); `npm install` (Jest, ESLint, Playwright). VSCode: interpreter `.venv`, `ignored/WebODM` on Pylance's
@@ -93,10 +94,10 @@ It is committed and public: nothing private, nothing true only on one machine. K
 The `test`, `live-check` and `release-check` skills in `.claude/skills` have the steps.
 
 - Django: `docker exec -w /webodm tw-webapp python manage.py test --noinput coreplugins.tweakui.tests.test_tweakui`
-  (4.1.0) and, before a merge, the same in `tw3-webapp` (3.3.2). One run at a time per stack: a stack's runs share
+  (4.1.1) and, before a merge, the same in `tw3-webapp` (3.3.2). One run at a time per stack: a stack's runs share
   its test database (the two stacks' are separate).
 - Jest: `npm test` at the repo root (jsdom). ESLint: `npm run lint -- tweakui dev` (the scripts in `public/` are ES5).
-- Screenshots: `TW_USER=... TW_PASSWORD=... npm run screenshots [-- name ...]` (`dev/screenshots.js`, the 4.1.0 dev
+- Screenshots: `TW_USER=... TW_PASSWORD=... npm run screenshots [-- name ...]` (`dev/screenshots.js`, the 4.1.1 dev
   server, or `TW_BASE`) retakes `tweakui/public/previews/<name>.webp`, the settings' previews and the docs' images.
   A feature change that changes what a shot shows retakes it; a new feature gets a shot in its list.
 - Docs: `npm run docs:build` (fails on a dead link); `npm run docs:dev` serves them with live reload.
@@ -105,7 +106,7 @@ The `test`, `live-check` and `release-check` skills in `.claude/skills` have the
   `LEAFLET`; run by `release-check` and when WebODM
   releases. A script with selectors needs its page in that file's `WHERE` (a Jest test checks).
 - Ruff: `.venv/bin/ruff check .`
-- Live checks: headless Playwright (Node) against http://localhost:8005 (4.1.0) and http://localhost:8006 (3.3.2)
+- Live checks: headless Playwright (Node) against http://localhost:8005 (4.1.1) and http://localhost:8006 (3.3.2)
   with a dev account from the user. Expected console error in dev mode: `localhost:35729/livereload.js` refused
   (WebODM's pages ask for that port; these stacks map livereload to 35734/35735).
 - WebODM's Django CSRF check applies to a plugin's API (WebODM routes it through a plain Django view): a POST,
