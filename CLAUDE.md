@@ -34,6 +34,9 @@ It is committed and public: nothing private, nothing true only on one machine. K
   version, `CHANGELOG.md`, `README.md`, `docs/`), builds the zip with `dev/package.sh`
   (`dist/tweakui-X.Y.Z.zip` and its sha256), runs the `release-check` skill and merges; the user tags `vX.Y.Z`,
   attaches the zip to the GitHub release and adds `{url, sha256}` to WebODM-Plugins' `directory.json`.
+- **`public/` is served by `plugin.py`'s `public_file`**, the last app mount point (Django's static serve with
+  `Cache-Control: no-cache`; WebODM 4.1.1 sends `no-store` otherwise, and browsers refetched every script): a new
+  mount point goes before it.
 - **Settings are per user and declared once**, in `tweakui/features.py`: a setting's name, default (a new tweak is
   off), category and group, label, description, preview and scripts. The defaults (`settings.DEFAULTS`), the settings
   page's checkboxes and number settings (`templates/settings.html`, one loop) and the scripts on every page (`plugin.py`) come from it.
