@@ -1133,6 +1133,33 @@ Steps, on branch `webodm-4.1.1`:
    built is its own step, planned then (a path-traversal-safe serve: Django's `serve` with the public folder as root).
 6. CHANGELOG (Unreleased: tested on 4.1.1), memory's stack note; merge after the full suite on both stacks.
 
+**Progress (2026-12-05, branch `webodm-4.1.1`)**:
+- Steps 1 and 5, measured with `dev/load-measure.js` (every feature on, TestRGB, headless Chromium on this machine,
+  one run each; TweakUI's requests only):
+
+  | Page | 4.1.0 warm load | 4.1.1 warm load | Cold load (both) |
+  |---|---|---|---|
+  | Settings page | 105 KB (34 of 37 from the cache) | 1.34 MB (none) | 1.34 MB |
+  | Task's 2D map | 4 KB (28 of 31) | 418 KB (6: the tile cache's tiles) | 520-530 KB |
+  | Dashboard, 3D view | 3.7 KB (22 of 24) | 418 KB (none) | 415 KB |
+
+  4.1.0's files carried no `Cache-Control`, and the browser cached them on its own (Django's `serve` sends
+  `Last-Modified`); 4.1.1 answers them `max-age=0, no-cache, no-store, must-revalidate, private`. Bytes are as
+  served by the dev server, uncompressed; behind WebODM's nginx (gzip on) they would be smaller (not measured).
+  Load times on localhost don't show the cost (0.3 to 1.2 s either way, noisy).
+- Step 2: the stack on 4.1.1 (`dev/webodm.sh`, digests; docs, skills, scripts). The `locale` submodule stays at
+  4.1.0's commit: its git folder isn't writable by the user (root-owned), translations only.
+- Step 3 on 4.1.1: Django 230, `test_plugins` 6, Jest 502, ESLint, Ruff, the selector check (every selector found),
+  `dev/sweep.js` (nothing to report). 3.3.2 still to run before the merge.
+- Step 4: the NXT nodes' materials are arrays, so a raycast honours the drawn groups (0 hidden hits of 34): not a
+  problem. The crop was one: the model cropped as WebODM does, every pick on the cut-away half still hit it; fixed in
+  `pick3d.js` (`croppedOut`, the crop in the parent's coordinates, as the shader tests it), `__tests__/pick3d.test.js`
+  seen failing first; live, 0 of the cut-away picks after. Found beside it: Potree's point-cloud pick ignores
+  WebODM's crop on the cloud too (38 of 38 picks on the cut-away half hit the cloud, which stays pickable at zero
+  opacity under the textured model). Potree's build is unchanged since 4.1.0, so this is older than 4.1.1 (not yet
+  confirmed on 3.3.2, which has no task with a point cloud): its own fix, on its own branch, if the user wants it.
+- Open: what to do about the caching (the user, from the numbers above).
+
 ## Advanced Map Export: size in metres (an outside user's request, 2026-12-05)
 
 Request: "it enables doing almost what I need to export at a select resolution ... for my use case would be easier
