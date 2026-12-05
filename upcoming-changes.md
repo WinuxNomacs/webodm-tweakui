@@ -8,8 +8,11 @@
   at zero opacity under the textured model). Skip such a hit as `croppedOut` does for the model, with a test and a
   live check on 4.1.1 and 3.3.2 (a task imported there). See "WebODM 4.1.1 compatibility", Progress.
 
-**Waiting on the requester**
-- **Advanced Map Export: size in metres** — an outside user's request (2026-12-05); we asked what they mean before planning, the user's decision. See "Advanced Map Export: size in metres".
+**Being planned**
+- **Advanced Map Export: size in metres** — an outside user's request (2026-12-05), answered the same day: a JPEG or
+  PNG of the whole map whose ground width and height are whole metres, to scale it in ArchiCAD. Proposed: the ground
+  size on the Export dialog's result line and a Round Size option; decisions open. See "Advanced Map Export: size in
+  metres".
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -1201,6 +1204,26 @@ Candidates, if the answer confirms the reading:
   larger, with blank slivers.
 
 Open: the requester's answer; then A, B, C with the user.
+
+**The requester's answer (2026-12-05)**: their software reports the whole map's extent (say 251.937 x 302.874 m,
+from gdalinfo: pixels x resolution). They export a JPEG or PNG, import it into ArchiCAD and scale it by typing its
+real width, and want that width easy to remember: 252 m rather than 251.937 m, so the image overlays their surveys.
+So not an area typed on the map (A, C): the export's ground size, shown, and rounded to whole metres. The width is
+already exact today (pixels x resolution, and the world file carries it), but the dialog never shows it.
+
+**Proposed phase** (Export dialog, from Download Assets or the 2D map's Export panel; `ortho_export.js`, `export.py`):
+1. The result line shows the ground size: "12600 x 15150 px, 252 x 303 m, about ... MB before compression: ...",
+   from the dry run (`plan`: width x res, height x res_y, in the output CRS's unit: m, ft or US ft; none in a CRS in
+   degrees). A several-task export shows each task's.
+2. A **Round Size** checkbox (off by default; disabled in a CRS in degrees): `plan` widens the extent after `_snap`
+   so each side is a whole number of metres (feet in a CRS in feet), rounding up, never cropping; the margin takes
+   the Background (white or transparent; JPEG white). The pixel grid stays as today (the orthophoto's, or multiples
+   of the resolution), so a side is exact when the resolution divides a metre (2 cm, 5 cm); otherwise the line shows
+   the exact size (252.01 m).
+
+Decisions open: where the margin goes (centred, or the lower-left corner on whole-metre coordinates); a resolution
+that doesn't divide a metre (show the exact size, or nudge the resolution so the size is exact); the step (whole
+metres, or a choice of 1, 10, 100 m).
 
 ## Orthophoto Export (asked in chat, 2026-11-30)
 
