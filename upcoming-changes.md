@@ -3,7 +3,10 @@
 ## Phases (current and upcoming)
 
 **Up next**
-- Nothing planned: ask the user.
+- **Advanced Map Export: a turned image** (asked in chat, 2026-12-06) — export the image turned so a chosen
+  direction is up (north no longer straight up), the objects keeping their true positions; set by a turned rectangle
+  on the map or a compass dial in the Export dialog; georeferencing kept, turned; an optional north arrow. Planned,
+  decisions taken; the remaining open points are in "Advanced Map Export: a turned image".
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -1188,6 +1191,47 @@ Steps, on branch `webodm-4.1.1`:
 - One `dev/sweep.js` run on 4.1.1 after the view reported 24 problems, not captured; four runs since are clean and
   the server log shows only the expected thumbnail 404. Unexplained.
 - Merged 2026-12-05.
+
+## Advanced Map Export: a turned image (asked in chat, 2026-12-06)
+
+Request: rotate exported images or areas "by changing which way north points when viewed from top down (e.g.
+usually North points straight up); allowing the user to visually rotate the view of the displayed image without
+changing the actual directions of the objects within the image". The follow-up to the ground-area phase, where the
+user kept the image north up and said turning it would need its own visual control.
+
+Our reading: the image's pixels are turned so a chosen direction (a building's wall, a property line) is up, as site
+plans and CAD drawings often are; every object keeps its place and direction on the ground. GDAL writes a turned
+grid (tested 2026-12-06 on GDAL 3.8.4 and 3.4.1). Builds on the 2D map's rotate handle and the exact-size rectangle.
+
+**Decided (the user, 2026-12-06):**
+- **Set by the shape and a dial**: a turned rectangle on the 2D map sets the angle (its sides become the image's
+  edges, so a turned rectangle is exactly its typed size too, which today exports as its larger north-up box); a
+  compass dial with a degrees box in the Export dialog sets or fine-tunes it for any export (the whole map, a
+  polygon, a circle, from Download Assets too), with a small preview of the turned image.
+- **Georeferencing kept, turned**: GeoTIFF's geotransform and the JPEG and PNG world files carry the turn (their
+  rotation terms), so a program that reads them places the image right; one that ignores georeferencing (ArchiCAD's
+  manual import) sees the turned picture.
+- **A north arrow, optional, off by default**: a checkbox in the Export dialog draws a small north arrow in a corner.
+
+**Engine** (`export.py`): the job warps today with gdalwarp's `-te`/`-tr` (north up). A turned export warps into a
+target created first with a turned geotransform (Python GDAL in the job, which is self-contained, or `gdal_create`,
+GDAL 3.2+), the turn about the area's first corner (a turned rectangle) or its middle (the dial); size from the
+turned box around the area; the area cut, the rest the Background. A several-task export shares one turned grid.
+
+**Open, to check or decide when planning in detail:**
+- Which formats can carry the turn: GeoTIFF (Raw), GeoTIFF (CAD), JPEG and PNG with world files, yes; ASCII Grid
+  can't (its cells are north up: refuse a turned one with a sentence, or export it north up); XYZ points carry real
+  coordinates either way (check GDAL's XYZ writer on a turned grid); KMZ is north up in Google Earth (GDAL's
+  KMLSUPEROVERLAY: likely refuse or keep north up). Check each.
+- Which CAD and GIS programs honour a turned GeoTIFF or world file (QGIS, AutoCAD Map 3D / Civil 3D, Global
+  Mapper): to look up, not assumed.
+- The angle's wording and direction in the dial ("north is 30° left of up", or the up direction's bearing), and
+  that it is relative to the export CRS's grid north (in UTM or State Plane not quite true north).
+- The north arrow's look (theme colours don't apply in an image), size and corner; whether it goes in GeoTIFF (Raw)
+  (it would change the data: probably images only).
+- The dialog's preview: a thumbnail turned in the browser (WebODM's tiles or the orthophoto's overview).
+- Phases: likely 1. the engine (turned grid, formats, tests), 2. the dialog's dial, preview and north arrow, 3. the
+  map's turned rectangle setting it, exact size.
 
 ## Advanced Map Export: size in metres (an outside user's request, 2026-12-05)
 
