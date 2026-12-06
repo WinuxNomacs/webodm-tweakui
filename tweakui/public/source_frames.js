@@ -130,12 +130,24 @@
         return svg;
     }
 
-    function photo(doc, frame, size, className) {
+    // full: the photo itself replaces the thumbnail once loaded (WebODM's thumbnails are at most 1024 px, too coarse
+    // for the full-frame viewer's zoom)
+    function photo(doc, frame, size, className, full) {
         var wrap = el(doc, "div", "tweakui-sf-photo" + (className ? " " + className : ""));
         var img = el(doc, "img");
         img.alt = frame.filename;
         img.draggable = false;
         img.src = imageUrl(frame, "thumbnail", size);
+        if (full && frame.width && frame.height) {
+            // Sized from the photo's own shape, so the thumbnail and the photo after it fill the same box
+            wrap.className += " tweakui-sf-fit";
+            wrap.style.setProperty("--tweakui-sf-aspect", String(frame.width / frame.height));
+        }
+        if (full && doc.defaultView && doc.defaultView.Image) {
+            var original = new doc.defaultView.Image();
+            original.onload = function () { if (img.isConnected !== false) img.src = original.src; };
+            original.src = imageUrl(frame, "download");
+        }
         wrap.appendChild(img);
         wrap.appendChild(overlay(doc, frame));
         return wrap;
@@ -211,7 +223,7 @@
             var frame = frames[index];
             view = {scale: 1, x: 0, y: 0};
             stage.textContent = "";
-            current = photo(doc, frame, 99999999, "tweakui-sf-viewer-photo");
+            current = photo(doc, frame, PHOTO, "tweakui-sf-viewer-photo", true);
             stage.appendChild(current);
             name.textContent = (index + 1) + " / " + frames.length + " · " + frame.filename;
             name.title = frame.filename;

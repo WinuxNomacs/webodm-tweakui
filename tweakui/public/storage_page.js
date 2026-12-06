@@ -422,6 +422,11 @@
         function act(action) {
             var list = requests(action);
             if (!list.length) return Promise.resolve();
+            // One at a time: a second batch would be reported done, and the page let go, when the first ends
+            if (state.working) {
+                setStatus(page, "Wait for the current one to finish.", true);
+                return Promise.resolve();
+            }
             state.working = state.unfinished = true;
             renderSelection(page, state);
             setStatus(page, (action.compact ? "Compacting " : "Deleting ") + list.length + (list.length === 1 ? " item" : " items") + "...");

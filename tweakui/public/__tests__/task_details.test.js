@@ -55,6 +55,32 @@ test("the panel shows the run.bat command when settings.js says WebODM runs on W
     expect(root.querySelector(".tweakui-odx-command code").textContent).toBe(details.command(task.options, true));
 });
 
+test("on Windows a value with a quote or % isn't offered to copy: pasted, it would run as commands of its own", () => {
+    const risky = Object.assign({}, task, {options: [{name: "name", value: 'x" & calc & "'}]});
+    const root = panel(risky);
+    details.enhance(document, {TweakUI: {windows: true}, navigator: window.navigator, setTimeout}, root, risky, null);
+    expect(root.querySelector(".tweakui-odx-copy").disabled).toBe(true);
+    expect(root.querySelector(".tweakui-odx-unsafe").textContent).toMatch(/type that value by hand/);
+    const plain = panel(task);
+    details.enhance(document, {TweakUI: {windows: true}, navigator: window.navigator, setTimeout}, plain, task, null);
+    expect(plain.querySelector(".tweakui-odx-copy").disabled).toBe(false);
+    expect(plain.querySelector(".tweakui-odx-unsafe")).toBeNull();
+    // The Docker form quotes it safely
+    const docker = panel(risky);
+    details.enhance(document, window, docker, risky, null);
+    expect(docker.querySelector(".tweakui-odx-copy").disabled).toBe(false);
+});
+
+test("a task with WebODM's default options is found by WebODM's word for Default in its language", () => {
+    const plain = {id: "t2", project: 1, created_at: CREATED, status: 40, processing_time: 1000, options: []};
+    const root = panel(plain);
+    const cell = Array.from(root.querySelectorAll("td")).find(td => td.textContent.trim() === "Default");
+    cell.textContent = "Par défaut";
+    const french = {gettext: t => t === "Default" ? "Par défaut" : t, navigator: window.navigator, setTimeout};
+    expect(details.enhance(document, french, root, plain, null)).toBe(true);
+    expect(root.querySelector(".tweakui-task-preset").textContent).toBe("None");
+});
+
 test("the panel gets Preset, Options as bubbles and ODX command rows after WebODM's Options row, which is hidden", () => {
     const root = panel(task);
     expect(details.enhance(document, window, root, task, presets[2])).toBe(true);

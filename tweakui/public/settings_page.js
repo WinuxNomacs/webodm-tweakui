@@ -119,6 +119,9 @@
         var number = input.type === "number";
         var value = radio ? input.value : number ? numberOf(input) : input.checked;
         changes[name] = value;
+        // A checkbox's last saved state (before this change, the first time), put back on a failure: clicked twice
+        // quickly with both failing, it ends as saved, not as the first click left it
+        if (!radio && !number && !input.hasAttribute("data-confirmed")) input.setAttribute("data-confirmed", value ? "0" : "1");
         setStatus(page, "", false);
         return fetchFn(page.getAttribute("data-api") + "settings", {
             method: "PATCH",
@@ -129,6 +132,7 @@
             return res.json().then(null, function () { return {}; }).then(function (body) {
                 if (!res.ok) throw new Error(body.detail || ("Error " + res.status));
                 if (win.TweakUI) win.TweakUI.settings = body;
+                if (!radio && !number) input.setAttribute("data-confirmed", value ? "1" : "0");
                 if (number) {
                     input.setAttribute("data-saved", String(value));
                     putBack(page, input);
@@ -146,7 +150,7 @@
             });
         }).then(null, function (e) {
             if (number) putBack(page, input);
-            else if (!radio) input.checked = !value;
+            else if (!radio) input.checked = input.getAttribute("data-confirmed") === "1";
             else if (previous) previous.checked = true;
             applyDepends(page);
             setStatus(page, "Not saved: " + e.message, true);

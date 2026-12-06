@@ -738,6 +738,7 @@ class TestCustomThemes(TweakUITestCase):
                             (a_theme(primary="red"), "not #rrggbb: primary"),
                             (a_theme(border="#fff"), "not #rrggbb: border"),
                             (a_theme(highlight="#ffffff;}body{x"), "not #rrggbb: highlight"),
+                            (a_theme(primary="#aabbcc\n"), "not #rrggbb: primary"),
                             ([], "Expected a theme")):
             res = self.post(data)
             self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, data)
@@ -2267,6 +2268,20 @@ class TestTileCache(TweakUITestCase):
 
     def kept(self):
         return [name for _root, _dirs, names in os.walk(self.folder) for name in names]
+
+    def test_a_cache_that_cant_be_written_still_serves_the_tile(self):
+        with mock.patch.object(tile_cache.os, "makedirs", side_effect=OSError(28, "No space left on device")):
+            res = self.client.get(self.url, HTTP_ACCEPT="image/webp,*/*")
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content[:200])
+        self.assertEqual(res["X-TweakUI-Cache"], "miss")
+        self.assertEqual(self.kept(), [])
+
+    def test_a_prune_that_fails_still_serves_the_tile(self):
+        with mock.patch.object(tile_cache, "_written", None), \
+                mock.patch.object(tile_cache, "prune", side_effect=FileNotFoundError(2, "gone")):
+            res = self.client.get(self.url, HTTP_ACCEPT="image/webp,*/*")
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content[:200])
+        self.assertEqual(len(self.kept()), 1)
 
     def test_a_tile_is_rendered_once_then_served_from_the_cache_and_a_304_for_its_etag(self):
         first = self.client.get(self.url + "?cache=1", HTTP_ACCEPT="image/webp,*/*")
@@ -4039,3 +4054,15 @@ class TestMapExportLayers(ExportTestCase):
 def gdal_open(path):
     from osgeo import gdal
     return gdal.Open(path)
+
+
+class TestExportMessages(TweakUITestCase):
+    """A GDAL or PROJ message shown to the user keeps only a path's file name"""
+
+    def test_a_path_keeps_only_its_file_name_a_folder_with_spaces_too(self):
+        self.assertEqual(export.without_paths(r"cannot open C:\Users\A Name\AppData\Local\proj\proj.db: no such file"),
+                         "cannot open proj.db: no such file")
+        self.assertEqual(export.without_paths("ERROR 4: /webodm/app/media/project/1/odm_orthophoto.tif: No such file"),
+                         "ERROR 4: odm_orthophoto.tif: No such file")
+        self.assertEqual(export.without_paths(r"Failed: C:\WebODM\tmp\x.tif and /webodm/a/b.tif both"), "Failed: x.tif and b.tif both")
+        self.assertEqual(export.without_paths("a ratio of 1/2"), "a ratio of 1/2")

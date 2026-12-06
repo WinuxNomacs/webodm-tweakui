@@ -69,6 +69,18 @@ test("a network failure also puts the checkbox back", async () => {
     expect(root.querySelector(".tweakui-status").textContent).toBe("Not saved: offline");
 });
 
+test("clicked twice quickly with both saves failing, the checkbox ends as it was saved", async () => {
+    const root = page(true);
+    const input = root.querySelector("input[data-setting]");
+    const offline = () => Promise.reject(new Error("offline"));
+    input.checked = false;
+    const first = settingsPage.save(root, input, offline, document, {});
+    input.checked = true;
+    const second = settingsPage.save(root, input, offline, document, {});
+    await Promise.all([first, second]);
+    expect(input.checked).toBe(true);
+});
+
 const banner = root => root.querySelector(".tweakui-status");
 const shown = root => banner(root).classList.contains("tweakui-shown");
 

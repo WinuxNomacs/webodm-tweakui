@@ -31,6 +31,8 @@
     function save(page, input, fetchFn, doc) {
         var changes = {}, value = input.checked;
         changes[input.getAttribute("data-access")] = value;
+        // The last saved state, put back on a failure (as on the settings page)
+        if (!input.hasAttribute("data-confirmed")) input.setAttribute("data-confirmed", value ? "0" : "1");
         setStatus(page, "", false);
         return fetchFn(page.getAttribute("data-api") + "access", {
             method: "PATCH",
@@ -40,10 +42,11 @@
         }).then(function (res) {
             return res.json().then(null, function () { return {}; }).then(function (body) {
                 if (!res.ok) throw new Error(body.detail || ("Error " + res.status));
+                input.setAttribute("data-confirmed", value ? "1" : "0");
                 setStatus(page, "Saved", false);
             });
         }).then(null, function (e) {
-            input.checked = !value;
+            input.checked = input.getAttribute("data-confirmed") === "1";
             setStatus(page, "Not saved: " + e.message, true);
         });
     }

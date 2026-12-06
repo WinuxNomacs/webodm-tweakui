@@ -97,10 +97,11 @@
         return ["Current Step:", step.stage];
     }
 
-    // WebODM's own text of the Options row (TaskListItem.optionsToList)
-    function optionsText(options) {
+    // WebODM's own text of the Options row (TaskListItem.optionsToList), "Default" in WebODM's language (its gettext,
+    // Django's JavaScript catalog, on every page)
+    function optionsText(options, win) {
         if (!Array.isArray(options)) return "";
-        if (options.length === 0) return "Default";
+        if (options.length === 0) return win && typeof win.gettext === "function" ? win.gettext("Default") : "Default";
         return options.map(function (o) {
             return o.name === "boundary" ? o.name + ":geojson" : o.name + ":" + o.value;
         }).join(", ");
@@ -143,6 +144,14 @@
         });
         NODE_OPTIONS.forEach(function (n) { if (!names[n]) parts.push("--" + n); });
         return parts;
+    }
+
+    // A value Windows' command line can't be given safely when pasted: a quote ends its quoting (cmd.exe takes no
+    // backslash escape, so the rest would run as commands of its own) and %NAME% is expanded inside quotes
+    function cmdUnsafe(options) {
+        return options.some(function (o) {
+            return o.value !== false && o.value !== true && o.name !== "boundary" && /["%\r\n]/.test(String(o.value));
+        });
     }
 
     function command(options, windows) {
@@ -239,6 +248,13 @@
         });
         box.appendChild(code);
         box.appendChild(copy);
+        if (windows && cmdUnsafe(options)) {
+            copy.disabled = true;
+            copy.title = "Not copied: an option's value holds a quote or a % sign, which Windows' command line would " +
+                "take as part of the command";
+            box.appendChild(el(doc, "span", "help-block tweakui-odx-unsafe", "An option's value holds a quote or a % " +
+                "sign, which Windows' command line would take as part of the command: type that value by hand."));
+        }
 
         var all = {preset: row(doc, "Preset:", presetCell, "preset"), options: row(doc, "Options:", bubbles, "options"),
             command: row(doc, "ODX command:", box, "command")};
@@ -295,7 +311,7 @@
         on = on || parts();
         var table = panel.querySelector(SELECTORS.table);
         if (!table) return false;
-        var target = rowWithValue(table, optionsText(task.options)), old = table.querySelectorAll("[data-tweakui-row]");
+        var target = rowWithValue(table, optionsText(task.options, win)), old = table.querySelectorAll("[data-tweakui-row]");
         if (!target) {
             removeAll(old);
             return false;

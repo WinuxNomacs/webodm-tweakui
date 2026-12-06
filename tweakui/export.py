@@ -939,8 +939,9 @@ def plan(task, data, grid=None):
             "area_json": area_geom.ExportToJson() if area_geom is not None else None}
 
 
-# A path in a message: only its file's name is kept (make() has its own copy: it is sent to the worker alone)
-PATH = re.compile(r"(?:[A-Za-z]:)?[\\/][^\s:'\"]*[\\/]([^\s\\/:'\"]+)")
+# A path in a message: only its file's name is kept, a folder with spaces in its name too (C:\Users\A Name\...);
+# make() has its own copy: it is sent to the worker alone
+PATH = re.compile(r"(?:[A-Za-z]:)?[\\/](?:[^\s\\/:'\"]+(?: [^\s\\/:'\"]+)*[\\/])+([^\s\\/:'\"]+)")
 
 
 def without_paths(text):
@@ -1718,7 +1719,7 @@ def make(job, progress_callback=None, should_cancel=None):
             message = "The %s is no longer available" % current.get("what", "orthophoto")
         else:
             # The server's folders left out: a path keeps only its file's name
-            message = "The export failed: %s" % re.sub(r"(?:[A-Za-z]:)?[\\/][^\s:'\"]*[\\/]([^\s\\/:'\"]+)", r"\1", message)
+            message = "The export failed: %s" % re.sub(r"(?:[A-Za-z]:)?[\\/](?:[^\s\\/:'\"]+(?: [^\s\\/:'\"]+)*[\\/])+([^\s\\/:'\"]+)", r"\1", message)
         if several and current["title"] and not isinstance(e, Stop):
             message = "%s: %s" % (current["title"], message)
         shutil.rmtree(folder, ignore_errors=True)
