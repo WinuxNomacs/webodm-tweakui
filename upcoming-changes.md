@@ -28,6 +28,14 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **Release 1.3.0** (2026-12-06) — branch `release/1.3.0`, after a full review of the plugin (branch `review-fixes`;
+  the findings left are under "Release review 1.3.0: left for later"). Checks: Django on 4.1.1 and 3.3.2, WebODM's
+  `test_plugins` on both, Jest 545, ESLint, Ruff, the selector check on both (every selector found; 3.3.2 with an
+  imported orthophoto and Surface Model, deleted after), `dist/tweakui-1.3.0.zip` (sha256 `01df0fc3d5f94a11d155939cca550f5fa1bbef29efc51ddb335ebeaff862f087`), the upgrade
+  rehearsal on 4.1.1 (1.2.0 from its GitHub release, sha256 matching `directory.json`; a theme, its publishing,
+  settings and a withheld feature unchanged after the upgrade, no new settings), `dev/sweep.js` on the installed copy
+  (nothing to report), the stack and TweakUI's data put back as found. WebODM's Windows app: skipped this time (the
+  user's choice).
 - **Advanced Map Export: the Turn dial a nautical compass** (asked in chat, 2026-12-06) — branch `compass-dial`:
   `ortho_export.js` (a compass card under a fixed lubber mark; a drag turns the card from where it is grabbed at
   `DIAL_GAIN` 0.9, the middle ignored (`DIAL_DEAD`), drawn once a frame, the size and preview asked on release, the

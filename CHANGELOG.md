@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 (2026-12-06)
 
-Tested on WebODM 4.1.1 too.
+Runs on WebODM 3.3.2 and later (tested on 3.3.2 and 4.1.1). Updating empties Tile Cache's tiles: they are drawn
+again as maps are viewed.
 
 - **Faster pages on WebODM 4.1.1**: 4.1.1 tells browsers not to keep plugins' files, so every page downloaded all of
   TweakUI's scripts again (about 400 KB, 1.3 MB on the settings page). TweakUI now serves them itself, kept by the
