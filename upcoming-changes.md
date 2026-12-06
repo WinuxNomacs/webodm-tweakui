@@ -7,12 +7,10 @@
   branch) — Potree's point-cloud pick in `pick3d.js` lands on the cut-away cloud of a cropped task (it stays pickable
   at zero opacity under the textured model). Skip such a hit as `croppedOut` does for the model, with a test and a
   live check on 4.1.1 and 3.3.2 (a task imported there). See "WebODM 4.1.1 compatibility", Progress.
-
-**Being planned**
-- **Advanced Map Export: size in metres** — an outside user's request (2026-12-05), answered the same day: a JPEG or
-  PNG of the whole map whose ground width and height are whole metres, to scale it in ArchiCAD. Proposed: the ground
-  size on the Export dialog's result line and a Round Size option; decisions open. See "Advanced Map Export: size in
-  metres".
+- **Advanced Map Export: ground-area editing** (an outside user's request, 2026-12-05; designed with the user
+  2026-12-06) — side lengths on the 2D map's drawn rectangle and polygon, editable in the Export panel, a rotate
+  handle, lengths on the WGS84 ellipsoid, and an unrotated rectangle exported at exactly its typed size. See
+  "Advanced Map Export: size in metres", The design. Planned; which of the two goes first is open.
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -1211,19 +1209,45 @@ real width, and want that width easy to remember: 252 m rather than 251.937 m, s
 So not an area typed on the map (A, C): the export's ground size, shown, and rounded to whole metres. The width is
 already exact today (pixels x resolution, and the world file carries it), but the dialog never shows it.
 
-**Proposed phase** (Export dialog, from Download Assets or the 2D map's Export panel; `ortho_export.js`, `export.py`):
-1. The result line shows the ground size: "12600 x 15150 px, 252 x 303 m, about ... MB before compression: ...",
-   from the dry run (`plan`: width x res, height x res_y, in the output CRS's unit: m, ft or US ft; none in a CRS in
-   degrees). A several-task export shows each task's.
-2. A **Round Size** checkbox (off by default; disabled in a CRS in degrees): `plan` widens the extent after `_snap`
-   so each side is a whole number of metres (feet in a CRS in feet), rounding up, never cropping; the margin takes
-   the Background (white or transparent; JPEG white). The pixel grid stays as today (the orthophoto's, or multiples
-   of the resolution), so a side is exact when the resolution divides a metre (2 cm, 5 cm); otherwise the line shows
-   the exact size (252.01 m).
+**What they meant** (the requester's sample from another app, and the user, 2026-12-06): choose how much ground the
+image covers: draw the area, then size it by typing its sides' lengths. My "Round Size" proposal (widen the export to
+whole metres) was a misreading and is dropped.
 
-Decisions open: where the margin goes (centred, or the lower-left corner on whole-metre coordinates); a resolution
-that doesn't divide a metre (show the exact size, or nudge the resolution so the size is exact); the step (whole
-metres, or a choice of 1, 10, 100 m).
+### The design (decided with the user, 2026-12-06)
+
+Where: the 2D map's Export panel (Whole Map, Rectangle, Circle, Polygon, Export Area; `ortho_export_map.js`), not the
+Export dialog, which covers the map. Rectangle and Polygon first; Circle stays as it is.
+
+- **Lengths on the map**: a label at the middle of each side, in WebODM's unit system (the header's Units menu,
+  `unit_system` and `onUnitSystemChanged`): m (metric), ft (imperial), US survey ft (imperialUS); following the shape
+  as it is dragged, rotated or edited.
+- **Lengths in the panel**: a rectangle has Width and Height (opposite sides are equal); a polygon one field per side,
+  numbered from the first corner. Clicking a label on the map focuses and highlights its field. Each valid keystroke
+  reshapes the shape at once.
+- **The first corner stays fixed** (the corner a rectangle's drag started from, a polygon's first click), with a
+  slightly different handle. A rectangle's Width or Height moves the far side. A polygon's side is changed by
+  **stretching** (the user's choice): every corner beyond the side's far end, along the side's direction, moves by the
+  change, so a square outline (an L-shaped house) stays square.
+- **Rotate handle**: a curved double arrow next to the centre square; dragging it turns the shape about its centre,
+  clockwise or counterclockwise. It only lines the drawn area up with what is on the map: **the image stays north-up**
+  (the user: it is geographically locked to cardinal directions). A rotated shape exports as a drawn area does today,
+  the north-up image cut to the shape, the rest the Background. A rotated rectangle stays a rectangle: dragging a
+  corner resizes it along its own sides, the opposite corner fixed. Rotating the image itself may come later, with its
+  own visual control (the user). GDAL can write a turned image (tested 2026-12-06: a warp into a 30° grid on GDAL 3.8.4
+  and 3.4.1 put every checked pixel right).
+- **Lengths on the WGS84 ellipsoid** (the user's choice): Leaflet's sphere, which the panel uses today, is up to 0.67%
+  off depending on latitude and direction (calculated 2026-12-06: N-S 0.67% at the equator, 0.17% both ways at 45°).
+  The panel's area line moves to the same method.
+- **Exact size** (in this phase, the user's choice): an unrotated rectangle is sent with its first corner, width and
+  height, and `plan` builds the box in the export's CRS from them, so 150 m typed is 150 m in the image (to the
+  pixel: whole pixels at the chosen resolution). It lines up with the export's grid north, which differs from the map's
+  north by the grid convergence (a fraction of a degree to a few degrees in UTM or State Plane).
+- **The Export dialog shows the image's ground size** on its result line ("7500 x 5000 px, 150 x 100 m"), so a
+  rotated shape's larger north-up box is clear.
+
+Open, with defaults unless the user says otherwise: 2 decimals (cm, hundredths of a foot); a length must be more than
+0; a polygon edit that makes sides cross is allowed (the export takes the shape as drawn); which goes first, this or
+the point-cloud crop fix.
 
 ## Orthophoto Export (asked in chat, 2026-11-30)
 
