@@ -25,6 +25,13 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **Advanced Map Export: the Turn dial a nautical compass** (asked in chat, 2026-12-06) — branch `compass-dial`:
+  `ortho_export.js` (a compass card under a fixed lubber mark; a drag turns the card from where it is grabbed at
+  `DIAL_GAIN` 0.9, the middle ignored (`DIAL_DEAD`), drawn once a frame, the size and preview asked on release, the
+  preview turned with the dial meanwhile, shrunk to fit), `main.css` (96 px, 120 on a phone); Jest 536; docs, the
+  `ortho-export-turn` shot. The reported lag: headless, a move took 1.5 ms before (at 4x CPU slowdown), so it was the
+  dial's twitchiness near its small middle and the preview catching up a pause behind, not slow code. Live on both
+  stacks (`dev/export-turn-check.js`).
 - **Advanced Map Export: a turned image, phase 3 (the map's turned rectangle)** (2026-12-06) — branch `turned-rect`:
   `export.py` (`_rect` with the angle: corners and `rect_turn`, `_quarters_apart`, `_ring_area`, `_turned_grid`
   anchored on a rectangle, `plan`'s turn after the rectangle, `rect_turn` in the dry runs), `ortho_export_map.js`
