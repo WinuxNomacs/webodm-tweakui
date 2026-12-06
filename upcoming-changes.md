@@ -3,10 +3,7 @@
 ## Phases (current and upcoming)
 
 **Up next**
-- **Advanced Map Export: a turned image** (asked in chat, 2026-12-06) — export the image turned so a chosen
-  direction is up (north no longer straight up), the objects keeping their true positions; set by a turned rectangle
-  on the map or a compass dial in the Export dialog; georeferencing kept, turned; an optional north arrow. Phases 1
-  (the engine), 2 (the dial, the preview, the north arrow) and 3 (the map's turned rectangle) built. See "Advanced Map Export: a turned image".
+- Nothing planned: the turned image (phases 1 to 3) is done; see "Done".
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -1503,7 +1500,7 @@ Candidates, if the answer confirms the reading:
   lat/lon-aligned rectangle is turned by grid convergence in UTM or State Plane, so the file comes out a little
   larger, with blank slivers.
 
-Open: the requester's answer; then A, B, C with the user.
+Answered (below) and built as "The design" (2026-12-06).
 
 **The requester's answer (2026-12-05)**: their software reports the whole map's extent (say 251.937 x 302.874 m,
 from gdalinfo: pixels x resolution). They export a JPEG or PNG, import it into ArchiCAD and scale it by typing its
