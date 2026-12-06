@@ -391,15 +391,16 @@
         return {corner: [corner.lng, corner.lat], width: d.x, height: d.y};
     }
 
-    // The labels on the map: [{key, at, value}], a side's at its middle; on a line across a circle its radius on the
-    // right half (to the edge handle) and its diameter on the left, its circumference at its top
+    // The labels on the map: [{key, at, value, prefix, above}], a side's at its middle; a circle's, named by a letter:
+    // its radius on the line from its centre to the edge handle, its diameter at the centre above the middle handle,
+    // its circumference at its top
     function labelsOf(s, pts) {
         if (!s) return [];
         if (s.kind === "circle") {
             var d = lengthsOf(s);
-            return [{key: "radius", at: destination(s.center, s.radius / 2, 90), value: d[0].value},
-                {key: "diameter", at: destination(s.center, s.radius / 2, 270), value: d[1].value},
-                {key: "circumference", at: destination(s.center, s.radius, 0), value: d[2].value}];
+            return [{key: "radius", at: destination(s.center, s.radius / 2, 90), value: d[0].value, prefix: "R: "},
+                {key: "diameter", at: s.center, value: d[1].value, prefix: "D: ", above: true},
+                {key: "circumference", at: destination(s.center, s.radius, 0), value: d[2].value, prefix: "C: "}];
         }
         var lengths = lengthsOf(s);
         return pts.map(function (p, i) {
@@ -578,13 +579,15 @@
                 m.setLatLng(w.at);
                 var el = m.getElement && m.getElement();
                 var span = el && el.firstChild;
-                m.text = formatLength(w.value, system);
+                m.text = (w.prefix || "") + formatLength(w.value, system);
                 if (span) {
                     span.textContent = m.text;
                     span.classList.toggle("tweakui-ex-picked", w.key === picked);
+                    span.classList.toggle("tweakui-ex-above", !!w.above);
                 }
             });
             if (shape && shape.kind === "circle") {
+                // The diameter's line across the circle, the radius's half of it to the edge handle
                 var across = [destination(shape.center, shape.radius, 270), destination(shape.center, shape.radius, 90)];
                 if (!diameter) diameter = L.polyline(across, {className: "tweakui-ex-diameter", interactive: false}).addTo(map);
                 else diameter.setLatLngs(across);

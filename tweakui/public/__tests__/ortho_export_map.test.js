@@ -684,7 +684,12 @@ describe("lengths on the map and in the panel", () => {
         type(circumference.input, "100");
         expect(c.draw.shape().radius).toBeCloseTo(100 / (2 * Math.PI), 9);
         expect(c.draw.shape().center).toEqual(center);
-        expect(texts(map)).toEqual([(50 / Math.PI).toFixed(2) + " m", (100 / Math.PI).toFixed(2) + " m", "100.00 m"]);
+        expect(texts(map)).toEqual(["R: " + (50 / Math.PI).toFixed(2) + " m", "D: " + (100 / Math.PI).toFixed(2) + " m", "C: 100.00 m"]);
+        // The diameter at the centre, above the middle handle
+        const d = labelsOf(map)[1];
+        expect(d.getLatLng()).toEqual(center);
+        expect(d.getElement().firstChild.classList.contains("tweakui-ex-above")).toBe(true);
+        expect(labelsOf(map)[0].getElement().firstChild.classList.contains("tweakui-ex-above")).toBe(false);
         // No rotate handle for a circle
         expect(rotatorOf(map)).toBeUndefined();
     });
