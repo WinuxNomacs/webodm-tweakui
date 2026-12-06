@@ -5,8 +5,9 @@
 **Up next**
 - **Advanced Map Export: a turned image** (asked in chat, 2026-12-06) — export the image turned so a chosen
   direction is up (north no longer straight up), the objects keeping their true positions; set by a turned rectangle
-  on the map or a compass dial in the Export dialog; georeferencing kept, turned; an optional north arrow. Planned,
-  decisions taken; the remaining open points are in "Advanced Map Export: a turned image".
+  on the map or a compass dial in the Export dialog; georeferencing kept, turned; an optional north arrow. Phase 1
+  (the engine) built; next the user tests the turned sample files in SolidCraft or Blender, then phase 2 (the dial)
+  is planned. The open points are in "Advanced Map Export: a turned image".
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -28,6 +29,12 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **Advanced Map Export: a turned image, phase 1 (the engine)** (2026-12-06) — branch `turned-engine`: the API's
+  `turn` (`export.py` `_turn`, `_turned_grid`, `UNTURNED`; `plan`'s turned grid, name and refusals; `make`'s `warp`
+  into a target made first, with gdalwarp's XSCALE/YSCALE, and `paint` north up with the turn put back after),
+  `TestTurnedExport` and turned tests in the several-task and layer classes, `dev/export-check.py` (turned exports)
+  and `dev/export-inspect.py` (a file's turn). Through the worker on 4.1.1 and 3.3.2. No docs yet: nothing a user
+  sees changed.
 - **Advanced Map Export: the circle's labels named** (asked in chat, 2026-12-06) — branch `circle-labels`: R:, D:
   and C: before the radius, diameter and circumference on the map, the diameter at the centre above the middle
   handle (`ortho_export_map.js` `labelsOf`, `main.css` `.tweakui-ex-above`, its test, `docs/map-2d.md`). Live on
@@ -1235,8 +1242,18 @@ same results on both):
 - rasterio (the compositing step) keeps the turned transform; a classic TIFF (GeoTIFF (CAD)) then carries it as
   GeoTIFF's ModelTransformation tag (34264), not the usual tie point and pixel scale.
 - JPEG and PNG world files carry it in their rotation terms (lines 2 and 3), and GDAL reads it back exactly.
-- WebODM's painting (`export_raster`) keeps it. Its hillshade is lit from 315° in pixel space, so a turned
+- WebODM's painting (`export_raster`) keeps the turned transform, but (found while building) moves the painted
+  pixels: it reads the elevations through rasterio's boundless windows, which re-grid a turned file north up, and
+  its hillshade takes the pixel size from the transform's a and e (res x cos of the turn). So `make` paints on the
+  same pixels north up and puts the turn back after. Its hillshade is lit from 315° in pixel space, so a turned
   elevation image is lit from its top left, as a map sheet is: right as it is.
+- gdalwarp (found while building) takes the resampling scale from the boxes, so a turned pixel looks coarser
+  (about 1.37 at 30°) and bilinear blurs it (0.009 m on a test slope of 0.1 m a pixel); `-wo XSCALE`/`YSCALE` (the
+  native over the output resolution) make it exact on GDAL 3.8.4 and 3.4.1. Average (a smaller export) averages over
+  a turned pixel's box either way (0.015 m on that slope): fine for a downscaled image.
+- The whole layer turned covers the raster's rectangle turned, so its nodata corners make wide empty margins (TestRGB
+  at 30°: about 15 m at the bottom); an area is cut tight. The whole layer's valid outline would need reading its
+  mask: left for now.
 - **ASCII Grid silently drops the turn**: GDAL writes a north-up header (xllcorner, cellsize), so the file would be
   misplaced. KMZ (KMLSUPEROVERLAY) comes out north up (Google Earth overlays are latitude-longitude boxes). XYZ:
   `make` works out each point from the transform's a, c, e, f only, so a turned grid would put points wrong.

@@ -13,6 +13,11 @@ worker.
 The output's pixels line up with the orthophoto's when it stays in the task's CRS (so a downscaled export's pixels
 cover whole pixels of the original), and with multiples of the resolution in another CRS (gdalwarp's -tap), so two
 exports of one place overlay exactly. Downscaling averages pixels; full size keeps them (nearest).
+
+A turned export (turn: the bearing of the image's up from the output CRS's grid north) is on a grid turned by it:
+square pixels on multiples of the resolution in the turned frame, so two turned exports of one place at one angle
+overlay too. Its georeferencing carries the turn (GeoTIFF's ModelTransformation tag, a world file's rotation terms);
+ASCII Grid, XYZ and KMZ can't hold one and refuse it.
 """
 import json
 import math
@@ -77,6 +82,9 @@ PIXELS_PER_SECOND = 250000
 # How long the Export dialog waits on a job beyond its deadline (the worker's queue) before it gives up on it (a
 # restarted worker loses a job, and WebODM's check then never says it's ready)
 QUEUE_ALLOWANCE = 300
+# The formats that can't be turned (an ASCII Grid's header is north up, XYZ points have no up, Google Earth shows a
+# KMZ north up), as a sentence names them
+UNTURNED = {"asc": "An ASCII Grid", "xyz": "XYZ points", "kmz": "A KMZ"}
 UNITS_NAMES = {"m": "metres", "ftUS": "US survey feet", "ft": "feet", "deg": "degrees"}
 
 
@@ -415,6 +423,56 @@ def _box_area(box, srs):
     return poly
 
 
+def _turn(value):
+    """A request's turn: the bearing of the image's up from the output CRS's grid north, in degrees clockwise, -180
+    to 180; 0 for none"""
+    if value is None or value == "":
+        return 0.0
+    sentence = "Turn must be a number of degrees from -180 to 180"
+    if isinstance(value, bool):
+        raise ExportError(sentence)
+    try:
+        turn = float(value)
+    except (TypeError, ValueError):
+        raise ExportError(sentence)
+    if not math.isfinite(turn) or not -180 <= turn <= 180:
+        raise ExportError(sentence)
+    return turn + 0.0
+
+
+def _points(geom):
+    """Every vertex of a polygon or multipolygon: [(x, y)]"""
+    found = []
+
+    def walk(value):
+        if value and isinstance(value[0], (int, float)):
+            found.append((value[0], value[1]))
+        else:
+            for v in value:
+                walk(v)
+
+    walk(json.loads(geom.ExportToJson())["coordinates"])
+    return found
+
+
+def _turned_grid(geom, turn, res):
+    """A turned export's pixel grid over geom (in the output CRS): square pixels of res, columns along the turned
+    right and rows down it, the box widened to whole pixels on multiples of res in the turned frame.
+    {gt: GDAL's geotransform, width, height}"""
+    t = math.radians(turn)
+    right, up = (math.cos(t), -math.sin(t)), (math.sin(t), math.cos(t))
+    pts = _points(geom)
+    us = [x * right[0] + y * right[1] for x, y in pts]
+    vs = [x * up[0] + y * up[1] for x, y in pts]
+    # A hair's tolerance, so an edge already on the grid isn't pushed a pixel out by rounding
+    e = res * 1e-6
+    umin, umax = math.floor((min(us) + e) / res) * res, math.ceil((max(us) - e) / res) * res
+    vmin, vmax = math.floor((min(vs) + e) / res) * res, math.ceil((max(vs) - e) / res) * res
+    width, height = max(1, round((umax - umin) / res)), max(1, round((vmax - vmin) / res))
+    x0, y0 = umin * right[0] + vmax * up[0], umin * right[1] + vmax * up[1]
+    return {"gt": [x0, res * right[0], -res * up[0], y0, res * right[1], -res * up[1]], "width": width, "height": height}
+
+
 def _number(data, name, minimum=None):
     value = data.get(name)
     if value is None or value == "":
@@ -568,6 +626,13 @@ def plan(task, data, grid=None):
         if dst_srs.IsGeocentric() or not (dst_srs.IsProjected() or dst_srs.IsGeographic()):
             raise ExportError("EPSG:%d isn't a map projection or latitude and longitude" % epsg)
     same_crs = bool(dst_srs.IsSame(src_srs))
+    # The turn: another task's grid's, or the request's
+    turn = (grid.get("turn") or 0.0) if grid is not None else _turn(data.get("turn"))
+    if turn:
+        if fmt in UNTURNED:
+            raise ExportError("%s can't be turned: export it north up or as GeoTIFF" % UNTURNED[fmt])
+        if dst_srs.IsGeographic():
+            raise ExportError("A map in latitude and longitude can't be turned: choose a CRS in metres or feet")
 
     scale = _number(data, "scale", 1)
     resolution = _number(data, "resolution")
@@ -613,8 +678,8 @@ def plan(task, data, grid=None):
         res_y = native_y if full_size else res
         if full_size:
             res = native
-        if fmt == "asc" and res_y != res:
-            # An ASCII Grid's cells are square
+        if (fmt == "asc" or turn) and res_y != res:
+            # An ASCII Grid's cells are square, and a turned grid's
             res = res_y = max(res, res_y)
 
     # The cut: the area and the task's crop, where both are
@@ -662,6 +727,19 @@ def plan(task, data, grid=None):
         # The rectangle whole, past the orthophoto's edge too (the Background there), so the file is its size
         extent = rect_box
 
+    turned = None
+    if turn:
+        # What the turned grid covers: the cut, else the whole layer, in the output CRS
+        shape = inside if cut is not None else _footprint(ds)
+        if cut is None:
+            shape.AssignSpatialReference(src_srs)
+            if not same_crs:
+                shape.Segmentize(max(abs(gt[1]) * 10, 1e-9))
+                if shape.TransformTo(dst_srs) != 0:
+                    raise ExportError("The %s can't be carried into EPSG:%s" % (what, epsg))
+        turned = _turned_grid(shape, turn, res)
+        # The resampling's scale, which gdalwarp would take from the boxes (a turned pixel's is wider) and blur
+        turned["scale"] = [native / res, native_y / res]
     if grid is not None:
         origin = tuple(grid["origin"]) if grid["origin"] else None
     elif rect_box is not None:
@@ -672,6 +750,9 @@ def plan(task, data, grid=None):
     te = _snap(extent, res, res_y, origin)
     width = round((te[2] - te[0]) / res)
     height = round((te[3] - te[1]) / res_y)
+    if turned:
+        te = None
+        width, height = turned["width"], turned["height"]
     unit = units(dst_srs)
     estimated = width * height * _bytes_per_pixel(ds, fmt, background, layer)
 
@@ -719,11 +800,13 @@ def plan(task, data, grid=None):
     label = resolution_label(res, unit)
     if label and not full_size:
         name += "-" + label
+    if turn:
+        name += "-turned%g" % turn
     zipped = area_geom is not None or fmt in ("jpg", "png", "asc", "xyz")
     filename = name + "." + ("zip" if zipped else FORMATS[fmt])
 
     unchanged = (grid is None and area_geom is None and crop_geom is None and fmt == "gtiff-raw" and full_size
-                 and same_crs and layer != "plant" and z_factor == 1.0)
+                 and same_crs and layer != "plant" and z_factor == 1.0 and not turn)
     deadline = DEADLINE_BASE + width * height // PIXELS_PER_SECOND
     limit = getattr(django_settings, "WORKERS_MAX_TIME_LIMIT", None)
     if limit:
@@ -733,7 +816,9 @@ def plan(task, data, grid=None):
     job = {
         "source": path, "folder": os.path.join(folder, "tweakui-export-%s" % uuid.uuid4().hex), "name": name,
         "title": task.name or "Orthophoto", "format": fmt, "background": background, "srs": dst_srs.ExportToWkt(),
-        "te": list(te), "tr": [res, res_y], "resampling": "near" if full_size else "average",
+        "te": list(te) if te else None, "tr": [res, res_y], "turned": turned,
+        # A turned grid resamples even at full size: bilinear there, averaged smaller
+        "resampling": ("bilinear" if turn else "near") if full_size else "average",
         "cutline": cut.ExportToJson() if cut is not None else None,
         "boundary": area_geom.Intersection(crop_geom).ExportToJson() if area_geom is not None and crop_geom is not None
         else (area_geom.ExportToJson() if area_geom is not None else None),
@@ -743,12 +828,13 @@ def plan(task, data, grid=None):
         "z_factor": z_factor, "z_unit": z_unit, "nodata": NODATA,
     }
     crs = _crs(dst_srs)
-    out_grid = {"srs": dst_srs.ExportToWkt(), "res": res, "res_y": res_y, "origin": list(origin) if origin else None}
+    out_grid = {"srs": dst_srs.ExportToWkt(), "res": res, "res_y": res_y, "origin": list(origin) if origin else None,
+                "turn": turn}
     return {"width": width, "height": height, "resolution": res, "resolution_y": res_y, "units": unit, "crs": crs,
             "full_size": full_size, "estimated_bytes": estimated, "filename": filename, "format": fmt,
             "unchanged": unchanged, "needed": needed, "grid": out_grid, "area": area_geom is not None,
             "label": label if not full_size else "", "layer": layer, "z_units": z_unit, "job": job,
-            "ground": [width * res, height * res_y],
+            "ground": [width * res, height * res_y], "turn": turn,
             "area_json": area_geom.ExportToJson() if area_geom is not None else None}
 
 
@@ -910,7 +996,7 @@ def start_many(p):
 def summary(p):
     """What the dialog shows of a plan (dry_run)"""
     return {k: p[k] for k in ("width", "height", "resolution", "resolution_y", "units", "crs", "full_size", "estimated_bytes",
-                              "filename", "format", "unchanged", "layer", "z_units", "ground")}
+                              "filename", "format", "unchanged", "layer", "z_units", "ground", "turn")}
 
 
 def start(task, p):
@@ -945,7 +1031,7 @@ def make(job, progress_callback=None, should_cancel=None):
 
     import numpy as np
     import rasterio
-    from osgeo import osr
+    from osgeo import gdal, osr
     from rasterio.enums import ColorInterp
     from rasterio.windows import Window
 
@@ -1089,10 +1175,17 @@ def make(job, progress_callback=None, should_cancel=None):
         fmt, source, name = part["format"], part["source"], part["name"]
         with open(os.path.join(where, "srs.wkt"), "w", encoding="utf-8") as f:
             f.write(part["srs"])
-        te = part["te"]
-        common = ["-overwrite", "-t_srs", "srs.wkt", "-te"] + ["%.12g" % v for v in te] + [
-            "-tr", "%.12g" % part["tr"][0], "%.12g" % part["tr"][1], "-r", part["resampling"],
-            "-wo", "NUM_THREADS=ALL_CPUS", "--config", "GDAL_CACHEMAX", "25%"]
+        turned = part.get("turned")
+        if turned:
+            # Into a target made first on the turned grid (warp), what is outside the layer left as nodata
+            common = ["-r", part["resampling"], "-wo", "NUM_THREADS=ALL_CPUS", "-wo", "INIT_DEST=NO_DATA",
+                      "-wo", "XSCALE=%.12g" % turned["scale"][0], "-wo", "YSCALE=%.12g" % turned["scale"][1],
+                      "--config", "GDAL_CACHEMAX", "25%"]
+        else:
+            te = part["te"]
+            common = ["-overwrite", "-t_srs", "srs.wkt", "-te"] + ["%.12g" % v for v in te] + [
+                "-tr", "%.12g" % part["tr"][0], "%.12g" % part["tr"][1], "-r", part["resampling"],
+                "-wo", "NUM_THREADS=ALL_CPUS", "--config", "GDAL_CACHEMAX", "25%"]
         if part["cutline"]:
             with open(os.path.join(where, "cutline.geojson"), "w", encoding="utf-8") as f:
                 json.dump({"type": "FeatureCollection", "features": [
@@ -1101,6 +1194,41 @@ def make(job, progress_callback=None, should_cancel=None):
 
         files = []
         layer = part.get("layer", "orthophoto")
+
+        def warp(src, out, options, what, begin, length, ot=None, nodata=None, alpha=False):
+            """gdalwarp from src to out (in where): north up from the request's extent, or into a target made first
+            on the turned grid (gdalwarp makes only north-up files), with the creation options it would have used.
+            alpha: an alpha band out (the source's, or added)"""
+            if not turned:
+                run(["gdalwarp"] + common + (["-ot", ot] if ot else []) + (["-dstnodata", str(nodata)] if nodata is not None
+                    else []) + (["-dstalpha"] if alpha == "add" else []) + [v for o in options for v in ("-co", o)] + [src, out],
+                    what, begin, length, cwd=where)
+                return
+            check()
+            source = gdal.Open(src if os.path.isabs(src) else os.path.join(where, src))
+            last = source.GetRasterBand(source.RasterCount)
+            has_alpha = last.GetColorInterpretation() == gdal.GCI_AlphaBand
+            count = source.RasterCount + (1 if alpha == "add" else 0)
+            dtype = gdal.GetDataTypeByName(ot) if ot else source.GetRasterBand(1).DataType
+            ds = gdal.GetDriverByName("GTiff").Create(os.path.join(where, out), turned["width"], turned["height"], count,
+                                                      dtype, list(options))
+            if ds is None:
+                raise RuntimeError("The turned file couldn't be made: %s" % gdal.GetLastErrorMsg())
+            ds.SetGeoTransform(turned["gt"])
+            ds.SetProjection(part["srs"])
+            for i in range(1, count + 1):
+                band = ds.GetRasterBand(i)
+                if i <= source.RasterCount:
+                    band.SetColorInterpretation(source.GetRasterBand(i).GetColorInterpretation())
+                    value = nodata if nodata is not None else source.GetRasterBand(i).GetNoDataValue()
+                    if value is not None and not (has_alpha and i == source.RasterCount):
+                        band.SetNoDataValue(value)
+                else:
+                    band.SetColorInterpretation(gdal.GCI_AlphaBand)
+            ds = source = None
+            alpha_out = alpha == "add" or has_alpha
+            run(["gdalwarp"] + common + (["-dstnodata", str(nodata)] if nodata is not None else [])
+                + (["-dstalpha"] if alpha_out else []) + [src, out], what, begin, length, cwd=where)
 
         def finish(rgba, solid, begin):
             """An RGBA image (warped or painted) as the format asks: laid on the background, then a CAD TIFF, a
@@ -1152,6 +1280,12 @@ def make(job, progress_callback=None, should_cancel=None):
             if not raw:
                 opts.update(color_map=colours.get("color_map"), rescale=colours.get("rescale"),
                             hillshade=colours.get("hillshade") if layer in ("dsm", "dtm") else None)
+            if turned:
+                # WebODM's export reads a turned grid north up (rasterio's boundless windows) and takes its hillshade's
+                # pixel size from the transform's a and e: painted on the same pixels north up, the turn put back after
+                res = part["tr"][0]
+                with rasterio.open(os.path.join(where, values), "r+") as src:
+                    src.transform = rasterio.Affine(res, 0, turned["gt"][0], 0, -res, turned["gt"][3])
             try:
                 export_raster(os.path.join(where, values), os.path.join(where, target), progress_callback=report,
                               **opts)
@@ -1159,15 +1293,16 @@ def make(job, progress_callback=None, should_cancel=None):
                 raise
             except TypeError as e:
                 raise Unavailable("WebODM's raster export isn't available: %s" % e)
+            if turned:
+                with rasterio.open(os.path.join(where, target), "r+") as dst:
+                    dst.transform = rasterio.Affine.from_gdal(*turned["gt"])
 
         if layer in ("dsm", "dtm"):
             # The elevations cut and resampled (nodata kept out of the averaging), in the output CRS's unit. The first
             # band through a VRT (gdalwarp's -b is GDAL 3.7's, WebODM 3.3.2 has 3.4)
             run(["gdal_translate", "-of", "VRT", "-b", "1", source, "band.vrt"], "Preparing", *at(0, 1), cwd=where)
-            run(["gdalwarp"] + common + ["-ot", "Float32", "-dstnodata", str(part["nodata"]),
-                                         "-co", "COMPRESS=DEFLATE", "-co", "PREDICTOR=3", "-co", "TILED=YES",
-                                         "-co", "BIGTIFF=IF_SAFER", "band.vrt", "values.tif"],
-                "Exporting", *at(1, 44), cwd=where)
+            warp("band.vrt", "values.tif", ["COMPRESS=DEFLATE", "PREDICTOR=3", "TILED=YES", "BIGTIFF=IF_SAFER"],
+                 "Exporting", *at(1, 44), ot="Float32", nodata=part["nodata"])
             values = os.path.join(where, "values.tif")
             with rasterio.open(values, "r+") as dst:
                 if part["z_factor"] != 1:
@@ -1218,9 +1353,8 @@ def make(job, progress_callback=None, should_cancel=None):
                 files += finish("painted.tif", True, 70)
         elif layer == "plant":
             # Every band cut and resampled (with an alpha band), then WebODM's formula on them
-            run(["gdalwarp"] + common + ["-dstalpha"] + [
-                "-co", "COMPRESS=DEFLATE", "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", source, "bands.tif"],
-                "Exporting", *at(0, 45), cwd=where)
+            warp(source, "bands.tif", ["COMPRESS=DEFLATE", "TILED=YES", "BIGTIFF=IF_SAFER"], "Exporting", *at(0, 45),
+                 alpha="add")
             expression = (part["paint"] or {}).get("expression")
             if fmt == "gtiff-raw":
                 paint("bands.tif", name + ".tif", *at(45, 55), expression=expression, raw=True)
@@ -1231,9 +1365,8 @@ def make(job, progress_callback=None, should_cancel=None):
             os.remove(os.path.join(where, "bands.tif"))
         elif fmt == "gtiff-raw":
             main = name + ".tif"
-            run(["gdalwarp"] + common + ["-co", "COMPRESS=DEFLATE", "-co", "PREDICTOR=%d" % part["predictor"],
-                                         "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", source, main],
-                "Exporting", *at(0, 100), cwd=where)
+            warp(source, main, ["COMPRESS=DEFLATE", "PREDICTOR=%d" % part["predictor"], "TILED=YES", "BIGTIFF=IF_SAFER"],
+                 "Exporting", *at(0, 100))
             files.append(main)
         else:
             r, g, b, a = part["rgb_bands"]
@@ -1241,9 +1374,8 @@ def make(job, progress_callback=None, should_cancel=None):
             if a:
                 select += ["-b", str(a)]
             run(select + [source, "bands.vrt"], "Preparing", *at(0, 1), cwd=where)
-            run(["gdalwarp"] + common + ([] if a else ["-dstalpha"]) + [
-                "-co", "COMPRESS=DEFLATE", "-co", "TILED=YES", "-co", "BIGTIFF=IF_SAFER", "bands.vrt", "warped.tif"],
-                "Exporting", *at(1, 65), cwd=where)
+            warp("bands.vrt", "warped.tif", ["COMPRESS=DEFLATE", "TILED=YES", "BIGTIFF=IF_SAFER"], "Exporting",
+                 *at(1, 65), alpha=False if a else "add")
             files += finish("warped.tif", False, 66)
         return [(os.path.join(where, f), f) for f in files]
 
