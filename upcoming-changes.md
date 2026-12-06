@@ -6,8 +6,8 @@
 - **Advanced Map Export: a turned image** (asked in chat, 2026-12-06) — export the image turned so a chosen
   direction is up (north no longer straight up), the objects keeping their true positions; set by a turned rectangle
   on the map or a compass dial in the Export dialog; georeferencing kept, turned; an optional north arrow. Phase 1
-  (the engine) built; next the user tests the turned sample files in SolidCraft or Blender, then phase 2 (the dial)
-  is planned. The open points are in "Advanced Map Export: a turned image".
+  (the engine) built; next phase 2 (the dial) is planned. The open points are in "Advanced Map Export: a turned
+  image".
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -1291,6 +1291,18 @@ answers as decided; a turn out of range or not a number is a 400 with a sentence
 - **Program support**: the user tests turned files (GeoTIFF (CAD), PNG + world file) in SolidCraft and/or Blender;
   then it is taken to work, and the docs say what it was tested in and that other programs (AutoCAD, QGIS) may
   differ. The dev stack's turned test files are made for that at the end of the phase.
+- **No program test; documented instead** (the user, 2026-12-06): SolidCraft and Blender (as installed, without a
+  GIS add-on) read no georeferencing at all: SolidCraft's only image import (`canvas.insert`) takes a PNG, JPEG or
+  SVG at a width and angle typed by hand, and Blender's Import Images as Planes at a size given. So neither could
+  test it, and installing BlenderGIS or QGIS was declined. Phase 2 puts this in `docs/map-2d.md` (Export > Advanced
+  Map Export, with the dial), in substance:
+
+  > A turned image keeps its georeferencing, turned: GeoTIFF's transformation tag and the world file's rotation
+  > terms, written to those standards and checked by reading the files back with GDAL. A program that reads them
+  > (GIS programs, CAD programs that place georeferenced images) places the turned image where it belongs; support
+  > for turned files varies, so check yours (AutoCAD and QGIS were not tested). A program that ignores
+  > georeferencing (SolidCraft, Blender, ArchiCAD's image import) shows the turned picture at the size you give it:
+  > the file's width in pixels times the resolution.
 - **File name**: `-turned30` (a negative turn `-turned-30`), after the resolution:
   `TestRGB-orthophoto-area-4cm-turned30.zip`.
 
