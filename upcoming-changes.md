@@ -1222,13 +1222,63 @@ target created first with a turned geotransform (Python GDAL in the job, which i
 GDAL 3.2+), the turn about the area's first corner (a turned rectangle) or its middle (the dial); size from the
 turned box around the area; the area cut, the rest the Background. A several-task export shares one turned grid.
 
+### Phase 1: the engine (planned 2026-12-06)
+
+The server side only: a turned export through the API (`export.py` `plan` and `make`), tested; the dialog's dial
+(phase 2) and the map's turned rectangle (phase 3) come after. Nothing a user sees changes until phase 2.
+
+**Checked 2026-12-06** (a script on both stacks, GDAL 3.8.4 / rasterio 1.5.2 and GDAL 3.4.1 / rasterio 1.3.10, the
+same results on both):
+- gdalwarp (the command line) warps into an existing target with a turned geotransform, with `-dstalpha` and
+  `-cutline`: 145 of 145 sampled pixels right, none outside the cut. So the job creates the target first (Python
+  GDAL, with the creation options each step uses today) and warps into it without `-te`/`-tr`/`-overwrite`/`-co`.
+- rasterio (the compositing step) keeps the turned transform; a classic TIFF (GeoTIFF (CAD)) then carries it as
+  GeoTIFF's ModelTransformation tag (34264), not the usual tie point and pixel scale.
+- JPEG and PNG world files carry it in their rotation terms (lines 2 and 3), and GDAL reads it back exactly.
+- WebODM's painting (`export_raster`) keeps it. Its hillshade is lit from 315° in pixel space, so a turned
+  elevation image is lit from its top left, as a map sheet is: right as it is.
+- **ASCII Grid silently drops the turn**: GDAL writes a north-up header (xllcorner, cellsize), so the file would be
+  misplaced. KMZ (KMLSUPEROVERLAY) comes out north up (Google Earth overlays are latitude-longitude boxes). XYZ:
+  `make` works out each point from the transform's a, c, e, f only, so a turned grid would put points wrong.
+- Which programs honour a turned file, searched 2026-12-06, not confirmed: no Autodesk page says whether AutoCAD Map
+  3D or Raster Design apply GeoTIFF's ModelTransformation tag or a world file's rotation terms (Map 3D's insert reads
+  world files; a third-party ToolPac add-on advertises "Insert World Rasters ... support rotated rasters"); QGIS had
+  bugs with rotation terms in 2.x (issues 12322, 15842), current behaviour not documented. A turned file is
+  therefore checked by hand in the user's programs before the phase is called done (see the decisions).
+
+**Design:**
+- The request takes `turn`: degrees, -180 to 180, the bearing of the image's up from the export CRS's grid north,
+  clockwise (30: up points 30° east of north, so north is 30° left of up). 0 or absent: north up, as today.
+- The turned grid: pixel columns along the turned right, rows along the turned down; its box the area (or the whole
+  layer) turned, widened to whole pixels on multiples of the resolution in the turned frame, so two turned exports of
+  one place at one angle line up (as `-tap` does north up). A several-task export shares the turned grid
+  (`grid["turn"]`). Size, the disk check and the format limits (JPEG's 65,000 px) from the turned box.
+- `make`: when turned, each warp goes into a target created first; everything after it (compositing, painting,
+  JPEG/PNG with world files, GeoTIFF (CAD)) as today. The boundary DXF and GeoJSON are unchanged (real
+  coordinates). `unchanged` (WebODM's own file) is never true when turned.
+- The file name gets the turn, such as `TestRGB-orthophoto-area-4cm-turned30.zip`.
+
+**Tests** (Django, both stacks): `plan` gives the turned geotransform, size and name; a GeoTIFF (Raw), a PNG (world
+file) and a painted Surface Model exported turned: the geotransform read back, sampled pixels against the source,
+the Background outside the area; a several-task export on one turned grid; each format that can't take a turn
+answers as decided; a turn out of range or not a number is a 400 with a sentence; a failure while creating the target
+(a fake tool or a full disk, as the existing failure tests) ends the job with its message and cleans up.
+
+**Live**: `dev/export-check.py` gains turned exports, through the API on both stacks, inspected with
+`dev/export-inspect.py`.
+
+**Decided (the user, 2026-12-06):**
+- **ASCII Grid, XYZ and KMZ refuse a turn** with a sentence ("ASCII Grid can't be turned: export it north up or as
+  GeoTIFF"); in phase 2 the dial is greyed out for them with that hint. In a several-layer export, a turned request
+  with one of them is refused the same way, naming the layer.
+- **Program support**: the user tests turned files (GeoTIFF (CAD), PNG + world file) in SolidCraft and/or Blender;
+  then it is taken to work, and the docs say what it was tested in and that other programs (AutoCAD, QGIS) may
+  differ. The dev stack's turned test files are made for that at the end of the phase.
+- **File name**: `-turned30` (a negative turn `-turned-30`), after the resolution:
+  `TestRGB-orthophoto-area-4cm-turned30.zip`.
+
 **Open, to check or decide when planning in detail:**
-- Which formats can carry the turn: GeoTIFF (Raw), GeoTIFF (CAD), JPEG and PNG with world files, yes; ASCII Grid
-  can't (its cells are north up: refuse a turned one with a sentence, or export it north up); XYZ points carry real
-  coordinates either way (check GDAL's XYZ writer on a turned grid); KMZ is north up in Google Earth (GDAL's
-  KMLSUPEROVERLAY: likely refuse or keep north up). Check each.
-- Which CAD and GIS programs honour a turned GeoTIFF or world file (QGIS, AutoCAD Map 3D / Civil 3D, Global
-  Mapper): to look up, not assumed.
+- Formats and program support: checked and decided, see Phase 1.
 - The angle's wording and direction in the dial ("north is 30° left of up", or the up direction's bearing), and
   that it is relative to the export CRS's grid north (in UTM or State Plane not quite true north).
 - The north arrow's look (theme colours don't apply in an image), size and corner; whether it goes in GeoTIFF (Raw)
