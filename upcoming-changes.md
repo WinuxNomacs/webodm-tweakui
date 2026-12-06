@@ -6,8 +6,8 @@
 - **Advanced Map Export: a turned image** (asked in chat, 2026-12-06) — export the image turned so a chosen
   direction is up (north no longer straight up), the objects keeping their true positions; set by a turned rectangle
   on the map or a compass dial in the Export dialog; georeferencing kept, turned; an optional north arrow. Phase 1
-  (the engine) built; next phase 2 (the dial) is planned. The open points are in "Advanced Map Export: a turned
-  image".
+  (the engine) built; phase 2 (the dial, the preview, the north arrow) planned with the user's decisions, ready to
+  build; phase 3 (the map's turned rectangle) after. See "Advanced Map Export: a turned image".
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -1306,15 +1306,78 @@ answers as decided; a turn out of range or not a number is a 400 with a sentence
 - **File name**: `-turned30` (a negative turn `-turned-30`), after the resolution:
   `TestRGB-orthophoto-area-4cm-turned30.zip`.
 
-**Open, to check or decide when planning in detail:**
-- Formats and program support: checked and decided, see Phase 1.
-- The angle's wording and direction in the dial ("north is 30° left of up", or the up direction's bearing), and
-  that it is relative to the export CRS's grid north (in UTM or State Plane not quite true north).
-- The north arrow's look (theme colours don't apply in an image), size and corner; whether it goes in GeoTIFF (Raw)
-  (it would change the data: probably images only).
-- The dialog's preview: a thumbnail turned in the browser (WebODM's tiles or the orthophoto's overview).
-- Phases: likely 1. the engine (turned grid, formats, tests), 2. the dialog's dial, preview and north arrow, 3. the
-  map's turned rectangle setting it, exact size.
+### Phase 2: the dial, the preview and the north arrow (planned 2026-12-06)
+
+The Export dialog (opened from a task's Download Assets menu, or from the 2D map's Export panel with an area) gains a
+**Turn:** row after Format, before Background: a compass dial, a degrees box, a North Up button, a sentence, a
+preview and a North Arrow checkbox. Builds on phase 1's `turn`.
+
+**Decided (the user, 2026-12-06):**
+- **The angle is the up bearing, spelled out**: the box is the bearing of the image's up, clockwise from north (the
+  API's `turn`, -180 to 180); the dial's N needle shows where north lands on the image and drags to set it; a
+  sentence under it: "Up points 30° east of north: north is 30° to the left of up. Measured from the CRS's grid
+  north." (0: "North up."). North Up sets 0.
+- **A server-made preview**: a small image (256 px on its longer side) of the export as it will come out, turned and
+  cut, made after each change as the size check is.
+- **North Arrow: top right, grid north**: a black arrow with a white outline and an N, about 8% of the image's
+  shorter side; it points to the file's grid north (in UTM true north differs by up to a few degrees).
+- **Remembered**: the North Arrow checkbox is remembered with the other choices; the turn is not (each dialog starts
+  north up).
+
+**Design:**
+- **The dial** (`ortho_export.js`): an SVG circle (about 72 px; 96 px on phones), its frame standing for the image,
+  an N needle at -turn; dragging it (mouse, touch, pen: pointer events) sets the turn to whole degrees; arrow keys
+  turn it 1° (Shift: 15°) for the keyboard, with `role="slider"` and `aria-valuenow`. Theme colours only. The box
+  takes decimals, a decimal comma too, and the sentence follows both.
+- **Greyed with the reason** when the export can't be turned: a ticked layer in ASCII Grid, XYZ or KMZ, or the CRS
+  Lat/Lon (EPSG:4326): the dial and box disabled, the sentence replaced by the server's ("An ASCII Grid can't be
+  turned: export it north up or as GeoTIFF", naming the layer when several are ticked), the turn kept for when it
+  can be again.
+- **The size check's line** gets ", turned 30°"; the request sends `turn` (absent at 0) and `north_arrow`.
+- **The preview**: a new API call beside the dry run, `POST .../export/<project>/<task>/preview` and
+  `.../export/<project>/preview` (several tasks), the same body: the server plans as for the dry run, then warps the
+  first ticked layer of every ticked task into one target at the preview's size on the export's grid, turned or
+  not (gdalwarp picks the overviews: 40 to 70 ms for TestRGB, measured 2026-12-06), paints an elevation or Plant
+  Health layer as the export would (`export_raster`, on the small file), cut to the area, and answers a PNG. In the
+  web request, not the worker: it is small and bounded (see the failure list). The dialog shows it in a box beside
+  the dial, the last answer kept until the next arrives; none (a short note) when the preview can't be made.
+- **The north arrow** (`export.py` `make`): after compositing an image (GeoTIFF (CAD), JPEG, PNG, the painted
+  layers; not GeoTIFF (Raw), the elevations' or Plant Health's values, which are data), the top-right corner's
+  window is read, the arrow drawn on it with Pillow (in WebODM's requirements: 13.0.0 in 4.1.1, 11.3.0 in 3.3.2),
+  turned by -turn, and written back; opaque on a transparent background too. North up, it points straight up.
+  `north_arrow` is a boolean; anything else is a 400 with a sentence. It goes in the preview too. The file name
+  doesn't change.
+- **Docs**: `docs/map-2d.md` (Export > Advanced Map Export) gets "Turning the image": the dial, the sentence, the
+  preview, the north arrow, what each format does, and the program-support paragraph decided in phase 1. A new
+  screenshot of the dialog with a turn (`dev/screenshots.js`). README's one-line summary and CHANGELOG (Unreleased).
+
+**What can fail, and what then** (the preview runs in the web request; every request is answered):
+- The layer has no overviews and is large: gdalwarp would read it whole. The preview is skipped (answered 204 with
+  no image, the dialog's note says so) when the nearest overview is more than 4 times the preview's size and the
+  layer over 4,000 px a side.
+- gdalwarp hangs or is slow: a deadline of 10 s, then the process is stopped (SIGTERM, then SIGKILL after 2 s) and
+  the request answered 204; its scratch folder is removed in a `finally`.
+- The disk is full, or GDAL fails: answered 204, the folder removed, the error logged; the dry run (and the export)
+  answer as today.
+- The dialog sends changes faster than previews come back: each preview request carries the dry run's sequence,
+  and a late answer is dropped; the browser asks again only after the last change settles (the dry run's 300 ms).
+- The dialog is closed meanwhile: the answer is dropped (its object URL revoked).
+- The north arrow on a huge image: only the corner window is read and written, so memory stays small.
+
+**Tests**: Django (both stacks): the preview of a turned and a north-up export (size, a sampled pixel against the
+source), of an elevation layer painted, of several tasks; skipped without overviews on a large layer; a hung
+gdalwarp stopped at the deadline (a fake tool, as the export's failure tests) and its folder gone; the north arrow
+drawn in the top right of a CAD, a PNG and a transparent PNG (pixels there, the rest unchanged), turned with the
+image, absent from GeoTIFF (Raw) and an elevation's values; `north_arrow` not a boolean is a 400. Jest: the dial
+(drag, keys, the box's decimal comma, the sentence for 0, 30, -90, 180), greyed with the server's reason, the turn
+and north arrow in the request, the turn not remembered and the arrow remembered, a late preview dropped.
+
+**Live**: the dialog on both stacks (headless): the dial dragged and typed, the preview following, greyed for ASCII
+Grid, a turned PNG with the north arrow downloaded and looked at; phone width; `dev/export-check.py` gains the north
+arrow and the preview call.
+
+**Open:**
+- Phase 3: the map's turned rectangle sets the turn (its sides the image's edges, exactly its typed size).
 
 ## Advanced Map Export: size in metres (an outside user's request, 2026-12-05)
 
