@@ -51,3 +51,7 @@ and committed.
 
 Then merge the release branch into `main` and tell the user: the zip and its sha256, the tag to make
 (`vX.Y.Z`), where to attach the zip (the GitHub release), and the `directory.json` entry for WebODM-Plugins.
+
+**Order (the user's rule):** the GitHub release is published, and its zip's URL downloads with the sha256 above,
+before the directory entry is pushed to the user's fork or its pull request opened. A directory entry merged first
+sends every Update in WebODM to a 404. Check with `curl -sL <url> | sha256sum` before pushing the entry branch.
