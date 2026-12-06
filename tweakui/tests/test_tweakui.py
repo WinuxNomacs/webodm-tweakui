@@ -2526,6 +2526,10 @@ class ExportTestCase(TweakUITestCase):
         lon, lat, _z = osr.CoordinateTransformation(utm, wgs).TransformPoint(x, y)
         return [lon, lat]
 
+    def utm(self, fx, fy):
+        """The orthophoto's point at a fraction of its width and height, in its CRS (UTM 15N)"""
+        return self.gt[0] + fx * 212 * self.gt[1], self.gt[3] + fy * 212 * self.gt[5]
+
     def polygon(self, *fractions):
         ring = [self.lonlat(fx, fy) for fx, fy in fractions]
         return {"type": "Polygon", "coordinates": [ring + [ring[0]]]}
@@ -2669,10 +2673,6 @@ class TestOrthophotoExport(ExportTestCase):
         self.assertTrue(40 <= p["width"] <= 44, p["width"])
         self.assertEqual(p["filename"], "Field-7-orthophoto-area-1m.zip")
         self.assertFalse(p["unchanged"])
-
-    def utm(self, fx, fy):
-        """The orthophoto's point at a fraction of its width and height, in its CRS (UTM 15N)"""
-        return self.gt[0] + fx * 212 * self.gt[1], self.gt[3] + fy * 212 * self.gt[5]
 
     def test_a_typed_rectangle_is_built_square_to_the_grid_from_its_corner_at_exactly_its_size(self):
         # Drawn on the map from (0.2, 0.2): 40 m east, 30 m south; the area as drawn is close, not exact
@@ -3133,6 +3133,152 @@ class TestOrthophotoExport(ExportTestCase):
         self.assertEqual(len(writes), 1)
 
 
+def turned_centre(gt, col, row):
+    """A pixel's centre on a (possibly turned) geotransform: (x, y)"""
+    return (gt[0] + (col + 0.5) * gt[1] + (row + 0.5) * gt[2], gt[3] + (col + 0.5) * gt[4] + (row + 0.5) * gt[5])
+
+
+class TestTurnedExport(ExportTestCase):
+    """Advanced Map Export turned (export.py's turn): the image's up a bearing from grid north, on a turned grid of
+    square pixels, its georeferencing carrying the turn; the formats that can't hold one refuse it"""
+
+    def compare(self, path, step=5):
+        """Each sampled opaque pixel of a turned RGBA export against the orthophoto's pixel under its centre, and
+        against the one under it if the file were read north up: (median difference turned, north up, count)"""
+        from osgeo import gdal
+        src = gdal.Open(self.raster)
+        source = src.ReadAsArray().astype(np.float64)
+        ds = gdal.Open(path)
+        out = ds.ReadAsArray().astype(np.float64)
+        gt = ds.GetGeoTransform()
+        res = math.hypot(gt[1], gt[4])
+        turned, north = [], []
+        for row in range(0, ds.RasterYSize, step):
+            for col in range(0, ds.RasterXSize, step):
+                if out[3, row, col] < 255:
+                    continue
+                for (x, y), into in ((turned_centre(gt, col, row), turned),
+                                     ((gt[0] + (col + 0.5) * res, gt[3] - (row + 0.5) * res), north)):
+                    sc, sr = int((x - self.gt[0]) / self.gt[1]), int((y - self.gt[3]) / self.gt[5])
+                    if 0 <= sc < 212 and 0 <= sr < 212 and source[3, sr, sc] == 255:
+                        into.append(np.abs(out[:3, row, col] - source[:3, sr, sc]).mean())
+        return float(np.median(turned)), float(np.median(north)) if north else 255.0, len(turned)
+
+    def test_a_turned_plan_is_a_grid_of_square_pixels_turned_by_it_around_the_area_and_named_turned(self):
+        area = self.rectangle(0.2, 0.2, 0.6, 0.5)
+        p = self.plan({"area": area, "resolution": 1, "turn": 30})
+        turned = p["job"]["turned"]
+        gt = turned["gt"]
+        t = math.radians(30)
+        for got, want in zip(gt[1:3] + gt[4:6], (math.cos(t), -math.sin(t), -math.sin(t), -math.cos(t))):
+            self.assertAlmostEqual(got, want, places=12)
+        # The top left corner on multiples of the resolution in the turned frame
+        u, v = gt[0] * math.cos(t) - gt[3] * math.sin(t), gt[0] * math.sin(t) + gt[3] * math.cos(t)
+        self.assertAlmostEqual(u, round(u), places=6)
+        self.assertAlmostEqual(v, round(v), places=6)
+        # The area's sides turned 30 degrees, in whole pixels around it
+        w, h = 0.4 * 212 * abs(self.gt[1]), 0.3 * 212 * abs(self.gt[5])
+        self.assertEqual((p["width"], p["height"]), (turned["width"], turned["height"]))
+        for got, want in ((p["width"], w * math.cos(t) + h * math.sin(t)), (p["height"], w * math.sin(t) + h * math.cos(t))):
+            self.assertTrue(want <= got <= want + 2, (got, want))
+        self.assertIsNone(p["job"]["te"])
+        # Every corner of the area inside the turned box
+        for fx, fy in ((0.2, 0.2), (0.6, 0.2), (0.6, 0.5), (0.2, 0.5)):
+            x, y = self.utm(fx, fy)
+            dx, dy = x - gt[0], y - gt[3]
+            col, row = dx * math.cos(t) - dy * math.sin(t), -(dx * math.sin(t) + dy * math.cos(t))
+            self.assertTrue(-1e-6 <= col <= p["width"] + 1e-6 and -1e-6 <= row <= p["height"] + 1e-6, (fx, fy))
+        self.assertEqual(p["filename"], "Field-7-orthophoto-area-1m-turned30.zip")
+        self.assertEqual((p["turn"], p["job"]["resampling"]), (30, "average"))
+        # A quarter turn swaps the sides; no turn is the export as before
+        quarter = self.plan({"area": area, "resolution": 1, "turn": -90})
+        self.assertEqual((quarter["width"], quarter["height"]), (math.ceil(h), math.ceil(w)))
+        self.assertEqual(quarter["filename"], "Field-7-orthophoto-area-1m-turned-90.zip")
+        plain = self.dry({"area": area, "resolution": 1, "turn": 0})
+        self.assertEqual((plain["filename"], plain["turn"]), ("Field-7-orthophoto-area-1m.zip", 0))
+
+    def test_the_whole_orthophoto_turned_is_never_webodms_own_download_and_resamples_bilinear(self):
+        p = self.dry({"turn": 12.5})
+        self.assertFalse(p["unchanged"])
+        self.assertTrue(p["full_size"])
+        self.assertEqual(p["filename"], "Field-7-orthophoto-turned12.5.tif")
+        self.assertEqual(p["resolution"], p["resolution_y"])
+        self.assertEqual(self.plan({"turn": 12.5})["job"]["resampling"], "bilinear")
+        # 212 px turned 12.5 degrees covers about 252 px a side
+        self.assertTrue(250 <= p["width"] <= 255, p["width"])
+
+    def test_a_turned_geotiff_holds_the_orthophoto_where_it_is_with_the_turn_in_its_georeferencing(self):
+        from osgeo import gdal
+        p, result = self.make({"turn": 30, "format": "gtiff-raw"})
+        self.assertIn("file", result, result)
+        ds = gdal.Open(result["file"])
+        self.assertEqual((ds.RasterXSize, ds.RasterYSize, ds.RasterCount), (p["width"], p["height"], 4))
+        for got, want in zip(ds.GetGeoTransform(), p["job"]["turned"]["gt"]):
+            self.assertAlmostEqual(got, want, places=6)
+        self.assertEqual(ds.GetRasterBand(4).GetColorInterpretation(), gdal.GCI_AlphaBand)
+        from osgeo import osr
+        srs = osr.SpatialReference(ds.GetProjection())
+        srs.AutoIdentifyEPSG()
+        self.assertEqual(srs.GetAuthorityCode(None), "32615")
+        turned, north, count = self.compare(result["file"])
+        self.assertGreater(count, 500)
+        self.assertLess(turned, 12)
+        self.assertGreater(north, turned * 2)
+        # Outside the orthophoto (the turned box's corners) is transparent
+        alpha = ds.GetRasterBand(4).ReadAsArray()
+        self.assertEqual(alpha[0, 0], 0)
+
+    def test_a_turned_png_has_the_turn_in_its_world_file(self):
+        from osgeo import gdal
+        p, result = self.make({"turn": -45, "format": "png", "background": "transparent", "scale": 2,
+                               "area": self.rectangle(0.1, 0.1, 0.9, 0.9)})
+        files = self.unzip(result)
+        name = "Field-7-orthophoto-area-1m-turned-45"
+        self.assertIn(name + ".pgw", files)
+        with open(files[name + ".pgw"]) as f:
+            terms = [float(v) for v in f.read().split()]
+        gt = p["job"]["turned"]["gt"]
+        # A world file: x scale, y skew, x skew, y scale, then the top left pixel's centre
+        for got, want in zip(terms[:4], (gt[1], gt[4], gt[2], gt[5])):
+            self.assertAlmostEqual(got, want, places=8)
+        x, y = turned_centre(gt, 0, 0)
+        self.assertAlmostEqual(terms[4], x, places=4)
+        self.assertAlmostEqual(terms[5], y, places=4)
+        ds = gdal.Open(files[name + ".png"])
+        for got, want in zip(ds.GetGeoTransform(), gt):
+            self.assertAlmostEqual(got, want, places=4)
+        turned, north, count = self.compare(files[name + ".png"], step=3)
+        self.assertGreater(count, 200)
+        self.assertLess(turned, 20)
+        self.assertGreater(north, turned * 2)
+
+    def test_formats_and_crss_that_cant_hold_a_turn_refuse_it_with_a_sentence(self):
+        for data, sentence in (
+                ({"format": "kmz"}, "A KMZ can't be turned: export it north up or as GeoTIFF"),
+                ({"epsg": 4326}, "A map in latitude and longitude can't be turned: choose a CRS in metres or feet")):
+            res = self.post(dict(data, turn=10, dry_run=True))
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, data)
+            self.assertEqual(res.json()["detail"], sentence)
+        self.assertEqual(self.dry({"format": "kmz", "turn": 0})["filename"], "Field-7-orthophoto.kmz")
+
+    def test_a_turn_that_isnt_degrees_from_minus_180_to_180_is_a_400(self):
+        for turn in ("x", True, 180.5, -181, "nan", [30]):
+            res = self.post({"turn": turn, "dry_run": True})
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, turn)
+            self.assertEqual(res.json()["detail"], "Turn must be a number of degrees from -180 to 180")
+        self.assertEqual(self.dry({"turn": "180"})["turn"], 180)
+        self.assertEqual(self.dry({"turn": None})["turn"], 0)
+
+    def test_a_turned_file_that_cant_be_made_is_an_error_and_keeps_nothing(self):
+        from osgeo import gdal
+        driver = mock.Mock()
+        driver.Create.return_value = None
+        with mock.patch.object(gdal, "GetDriverByName", return_value=driver):
+            p, result = self.make({"turn": 30, "format": "gtiff-raw", "scale": 2})
+        self.assertIn("The turned file couldn't be made", result.get("error", ""), result)
+        self.assertFalse(os.path.exists(p["job"]["folder"]))
+
+
 class TestOrthophotoExportSeveral(ExportTestCase):
     """Advanced Map Export, several tasks in one export (export.plan_many, api.ExportManyView): one CRS and
     one pixel grid, the first task's; a task the area misses listed, not exported. Beside WebODM's fixture (Field 7):
@@ -3256,6 +3402,30 @@ class TestOrthophotoExportSeveral(ExportTestCase):
         self.assertFalse(os.path.exists(p["job"]["folder"]))
 
 
+    def test_several_tasks_turned_share_one_turned_grid(self):
+        from osgeo import gdal
+        area = self.rectangle(0.1, 0.1, 0.9, 0.9)
+        p = self.plan_many([self.task, self.second], {"area": area, "resolution": 1, "turn": 30, "format": "gtiff-raw"})
+        a, b = (part["turned"]["gt"] for part in p["job"]["parts"])
+        self.assertEqual(a[1:3] + a[4:6], b[1:3] + b[4:6])
+        # Field 8's corner a whole number of pixels from Field 7's along the turned right and down
+        t = math.radians(30)
+        dx, dy = b[0] - a[0], b[3] - a[3]
+        for offset in (dx * math.cos(t) - dy * math.sin(t), dx * math.sin(t) + dy * math.cos(t)):
+            self.assertAlmostEqual(offset, round(offset), places=5)
+        self.assertEqual([part["filename"] for part in p["parts"]],
+                         ["Field-7-orthophoto-area-1m-turned30.zip", "Field-8-orthophoto-area-1m-turned30.zip"])
+        result = export.make(p["job"])
+        files = self.unzip(result)
+        got = gdal.Open(files["Field-8-orthophoto-area-1m-turned30.tif"]).GetGeoTransform()
+        for x, y in zip(got, b):
+            self.assertAlmostEqual(x, y, places=6)
+
+    def test_a_turned_refusal_names_its_task_and_layer(self):
+        res = self.post_many({"tasks": [str(self.task.id)], "format": "kmz", "turn": 30, "dry_run": True})
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(res.json()["detail"], "Field 7: A KMZ can't be turned: export it north up or as GeoTIFF")
+
     # The release review of 1.2.0
 
     def test_the_zips_boundary_is_the_drawn_area_not_the_first_tasks_crop(self):
@@ -3358,6 +3528,51 @@ class TestMapExportLayers(ExportTestCase):
         # The nodata corner stays nodata
         self.assertEqual(out[0, 0], -9999)
         self.assertIn("boundary.dxf", files)
+
+    def test_a_turned_surface_model_keeps_its_elevations_where_they_are(self):
+        p, result = self.make({"layer": "dsm", "format": "gtiff-raw", "turn": 30})
+        self.assertEqual(p["filename"], "Field-7-dsm-turned30.tif")
+        ds, out = self.read(result["file"])
+        self.assertEqual(ds.GetRasterBand(1).GetNoDataValue(), -9999)
+        gt = ds.GetGeoTransform()
+        checked = 0
+        for row in range(0, out.shape[0], 3):
+            for col in range(0, out.shape[1], 3):
+                x, y = turned_centre(gt, col, row)
+                # The source's continuous pixel position (its pixels' centres at i + 0.5): the gradient is linear, so
+                # bilinear resampling gives it exactly away from the edges and the nodata corner (gdalwarp, left to
+                # take the scale from a turned pixel's wider box, would blur it by about 0.01)
+                sc, sr = (x - self.gt[0]) / (self.gt[1] * 2), (y - self.gt[3]) / (self.gt[5] * 2)
+                if 2 <= sc <= 104 and 2 <= sr <= 104 and (sc > 12 or sr > 12):
+                    self.assertAlmostEqual(float(out[row, col]), 200 + 0.1 * (sc - 0.5) + 0.05 * (sr - 0.5), places=3)
+                    checked += 1
+                elif not (-1 <= sc <= 107 and -1 <= sr <= 107):
+                    self.assertEqual(out[row, col], -9999)
+        self.assertGreater(checked, 500)
+
+    def test_a_turned_painted_surface_model_is_turned_and_an_ascii_grid_or_xyz_refuses_a_turn(self):
+        p, result = self.make({"layer": "dsm", "format": "png", "background": "transparent", "turn": 60})
+        files = self.unzip(result)
+        ds, alpha = self.read(files["Field-7-dsm-turned60.png"], band=4)
+        for got, want in zip(ds.GetGeoTransform(), p["job"]["turned"]["gt"]):
+            self.assertAlmostEqual(got, want, places=4)
+        gt = ds.GetGeoTransform()
+        # Painted where it is: the opaque pixels centred on the Surface Model's centre (WebODM's export, given the
+        # turned grid itself, moved them about 15 px), the turned box's corners past its edge transparent
+        x, y = self.gt[0] + 106 * self.gt[1], self.gt[3] + 106 * self.gt[5]
+        dx, dy = x - gt[0], y - gt[3]
+        det = gt[1] * gt[5] - gt[2] * gt[4]
+        col, row = (dx * gt[5] - dy * gt[2]) / det, (dy * gt[1] - dx * gt[4]) / det
+        rows, cols = np.nonzero(alpha == 255)
+        self.assertLess(abs(cols.mean() - col), 3, (cols.mean(), col))
+        self.assertLess(abs(rows.mean() - row), 3, (rows.mean(), row))
+        self.assertEqual(alpha[round(row), round(col)], 255)
+        n = alpha.shape[0] - 1
+        self.assertEqual([alpha[0, 0], alpha[0, n], alpha[n, 0], alpha[n, n]], [0, 0, 0, 0])
+        for fmt, sentence in (("asc", "An ASCII Grid can't be turned"), ("xyz", "XYZ points can't be turned")):
+            res = self.post({"layer": "dsm", "format": fmt, "turn": 5, "dry_run": True})
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertEqual(res.json()["detail"], sentence + ": export it north up or as GeoTIFF")
 
     def test_in_a_crs_in_feet_the_elevations_are_in_feet(self):
         p, result = self.make({"layer": "dsm", "format": "gtiff-raw", "epsg": 2232, "scale": 2})

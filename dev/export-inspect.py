@@ -4,6 +4,7 @@ each image in a zip and what came beside them, and an XYZ file's points. Run it 
 
     docker run --rm --network none -v OUTDIR:/o:ro -v "$PWD/dev:/d:ro" --entrypoint python IMAGE -I /d/export-inspect.py /o
 """
+import math
 import os
 import sys
 import tempfile
@@ -73,9 +74,13 @@ def main(folder):
             crs = "%s:%s" % (srs.GetAuthorityName(None), srs.GetAuthorityCode(None)) if srs else "no CRS"
             with open(image, "rb") as f:
                 header = f.read(4)
-            print("%s | %dx%d, %d bands %s | %.4g x %.4g | %s | %r blocks %s | %s" % (
+            # A turned grid (rotation terms): its pixel size and the bearing of its up from grid north
+            res = "%.4g x %.4g" % (gt[1], -gt[5])
+            if gt[2] or gt[4]:
+                res = "%.4g, turned %.4g deg" % (math.hypot(gt[1], gt[4]), math.degrees(math.atan2(-gt[4], gt[1])))
+            print("%s | %dx%d, %d bands %s | %s | %s | %r blocks %s | %s" % (
                 label, ds.RasterXSize, ds.RasterYSize, ds.RasterCount,
-                gdal.GetDataTypeName(ds.GetRasterBand(1).DataType), gt[1], -gt[5], crs, header,
+                gdal.GetDataTypeName(ds.GetRasterBand(1).DataType), res, crs, header,
                 ds.GetRasterBand(1).GetBlockSize(), corner(ds)))
 
 

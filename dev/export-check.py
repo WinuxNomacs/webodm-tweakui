@@ -4,7 +4,7 @@
 
 Turns the setting on for the account (and back as it was afterwards), and for each task with an orthophoto (or the
 one given) runs a dry run, the unchanged case and exports in every format, whole and for an area and a circle, in
-another CRS, at full size and 8x, and one cancelled; each runs on WebODM's worker, is polled through /api/workers/
+another CRS, at full size and 8x, turned (and a KMZ refusing a turn), and one cancelled; each runs on WebODM's worker, is polled through /api/workers/
 and downloaded to OUTDIR. Look at the files with dev/export-inspect.py. The `live-check` skill has the steps."""
 import http.cookiejar
 import json
@@ -124,6 +124,7 @@ try:
             print("  png on non-RGB:", call("POST", url, {"format": "png", "dry_run": True}))
             run(project, task, "raw-2x", {"scale": 2, "format": "gtiff-raw"})
             run(project, task, "raw-area", {"area": area, "format": "gtiff-raw"})
+            run(project, task, "raw-turned30-2x", {"scale": 2, "format": "gtiff-raw", "turn": 30})
             continue
         for fmt in ("gtiff-raw", "gtiff-cad", "jpg", "png", "kmz"):
             run(project, task, fmt + "-4x", {"scale": 4, "format": fmt})
@@ -132,6 +133,12 @@ try:
         run(project, task, "raw-ftUS-2x", {"scale": 2, "epsg": 3435, "format": "gtiff-raw"})
         run(project, task, "cad-whole-1x", {"format": "gtiff-cad"})
         run(project, task, "cad-whole-8x", {"scale": 8, "format": "gtiff-cad"})
+        run(project, task, "raw-turned30-2x", {"scale": 2, "format": "gtiff-raw", "turn": 30})
+        run(project, task, "cad-turned30-4x", {"scale": 4, "format": "gtiff-cad", "turn": 30})
+        run(project, task, "png-area-turned-45", {"area": area, "format": "png", "turn": -45})
+        print("  kmz turned:", call("POST", url, {"format": "kmz", "turn": 30, "dry_run": True}))
+        if "dsm.tif" in t["available_assets"]:
+            run(project, task, "dsm-png-turned30-4x", {"layer": "dsm", "format": "png", "scale": 4, "turn": 30})
         run(project, task, "cad-whole-1x-cancelled", {"format": "gtiff-cad"}, cancel_after=1.0)
 finally:
     status, now = call("PATCH", "/api/plugins/tweakui/settings", {"ortho_export": before})
