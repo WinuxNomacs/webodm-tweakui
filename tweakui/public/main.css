@@ -602,7 +602,7 @@ html.tweakui-dragging, html.tweakui-dragging * { user-select: none; }
 .tweakui-ex-length-row { display: contents; }
 .tweakui-ex-length-row label { margin: 0; font-weight: normal; }
 .tweakui-ex-length-row input.form-control { height: 26px; padding: 2px 6px; }
-.tweakui-ex-length-row.has-error input.form-control { border-color: var(--delete-button-bg); }
+/* An invalid length: WebODM's .has-error .form-control border (WebODM's CSS variables exist only in its admin area) */
 @media (max-width: 767px) {
     .tweakui-ex-panel { left: 12px; right: 12px; width: auto; max-width: none; }
     .tweakui-ex-panel .btn { min-height: 44px; }
