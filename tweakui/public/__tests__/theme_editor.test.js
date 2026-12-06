@@ -152,6 +152,15 @@ test("Save keeps a new theme, makes it the user's theme and reloads the page in 
     expect(win.location.reload).toHaveBeenCalled();
 });
 
+test("Save clicked twice while it saves makes the theme once", async () => {
+    const {state, win} = start("webodm", (url) => url.endsWith("preview") ? previewing()
+        : url.endsWith("themes") ? answer({id: "new1"}, true, 201) : answer({theme: "own:new1"}));
+    editor.open(state, "copy", "nord");
+    el("#tweakui-editor-name").value = "Night";
+    await Promise.all([editor.save(state), editor.save(state)]);
+    expect(win.fetch.mock.calls.filter(c => c[0].endsWith("themes"))).toHaveLength(1);
+});
+
 test("Save of an edited theme puts it by its id", async () => {
     const {state, win} = start("webodm", (url) => url.endsWith("preview") ? previewing()
         : url.endsWith("abc") ? answer({id: "abc"}) : answer({theme: "own:abc"}));

@@ -154,10 +154,13 @@
 
     // Saves the theme (new or edited), makes it the user's theme and reloads the page in it
     function save(state) {
+        // A second click while it saves would make the theme twice
+        if (state.saving) return Promise.resolve();
         var name = state.editor.querySelector("#tweakui-editor-name").value.trim(), values = colors(state);
         if (!name) { setStatus(state, "Not saved: a theme needs a name"); return Promise.resolve(); }
         if (!values) { setStatus(state, "Not saved: every colour must be #rrggbb"); return Promise.resolve(); }
         var body = {name: name, colors: values};
+        state.saving = true;
         var saving = state.editing ? request(state, "PUT", "themes/" + state.editing, body)
             : request(state, "POST", "themes", body);
         return saving.then(function (theme) {
@@ -166,6 +169,7 @@
             if (state.win.TweakUI) state.win.TweakUI.settings = settings;
             state.win.location.reload();
         }, function (e) {
+            state.saving = false;
             setStatus(state, "Not saved: " + e.message);
         });
     }

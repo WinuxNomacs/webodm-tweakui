@@ -708,8 +708,13 @@
             return !!(e.target && e.target.closest && e.target.closest(".leaflet-control, .tweakui-ex-handle"));
         }
 
+        // One pointer draws: a second finger landing or lifting mid-drag is ignored
+        function other(e) {
+            return !!press && press.id !== undefined && e.pointerId !== press.id;
+        }
+
         function down(e) {
-            if (!kind || onControl(e) || (e.button !== undefined && e.button !== 0)) return;
+            if (!kind || other(e) || onControl(e) || (e.button !== undefined && e.button !== 0)) return;
             e.preventDefault();
             press = {at: pointOf(e), latlng: latLngOf(e), id: e.pointerId};
             if (box.setPointerCapture && e.pointerId !== undefined) {
@@ -730,14 +735,14 @@
                 if (draft && draft.points.length) paint(draft.points.concat([cursor]), false);
                 return;
             }
-            if (!press || !draft) return;
+            if (!press || !draft || other(e)) return;
             var s = kind === "rectangle" ? rectangle(draft.start, at) :
                 {kind: kind, center: draft.start, radius: distance(draft.start, at)};
             paint(pointsOf(s), true);
         }
 
         function up(e) {
-            if (!kind || !press) return;
+            if (!kind || !press || other(e)) return;
             var p = press;
             press = null;
             swallowUntil = now() + SWALLOW;

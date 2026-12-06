@@ -704,6 +704,19 @@ describe("the Performance page", () => {
         expect(fetchFn.mock.calls[5][0]).toBe("/api/plugins/tweakui/performance/live");
     });
 
+    test("an answer it can't draw is logged and the live figures go on refreshing", async () => {
+        jest.useFakeTimers();
+        const logged = jest.spyOn(console, "error").mockImplementation(() => {});
+        const live = json({cpu: cpu([500, 2000], 2), memory: {total: 64 * GB, free: 32 * GB, used: 32 * GB}, nodes: []});
+        const {fetchFn} = await started([json(report()), json(null), live]);
+        await jest.advanceTimersByTimeAsync(1000);
+        expect(fetchFn).toHaveBeenCalledTimes(2);
+        expect(logged).toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(3000);
+        expect(fetchFn).toHaveBeenCalledTimes(3);
+        logged.mockRestore();
+    });
+
     // A process as the live figures give them
     function proc(pid, name, cpuShare, rss, extra) {
         return Object.assign({pid, name, command: "/usr/bin/" + name + " --serve", user: "odm", cpu: cpuShare, rss}, extra);

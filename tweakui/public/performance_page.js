@@ -1163,6 +1163,9 @@
                 if (state.report && !state.stopped) applyLive(data);
             }, function () {
                 // The last figures stay; the next refresh tries again
+            }).then(null, function (e) {
+                // An error drawing them: logged, and the next refresh still comes
+                ui.report(NAME, e);
             }).then(function () {
                 state.busy = false;
                 schedule(state.seconds * 1000);
@@ -1193,6 +1196,10 @@
                 } else {
                     page.querySelector(".tweakui-performance-body").innerHTML = '<p class="text-danger">Could not load the performance report.</p>';
                 }
+            }).then(null, function (e) {
+                // An error drawing the report: logged, and Refresh usable again
+                ui.report(NAME, e);
+                if (status) status.textContent = "Could not refresh.";
             }).then(function () {
                 if (button) button.disabled = false;
             });

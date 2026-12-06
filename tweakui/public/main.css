@@ -575,7 +575,7 @@ html.tweakui-dragging, html.tweakui-dragging * { user-select: none; }
    its panel above them (the theme's colours, as Source Frames' window), and the drawn shape. The shape and its
    handles are yellow with a white edge, as they must show on any orthophoto, not follow the theme */
 .tweakui-ex-button.active { box-shadow: inset 0 3px 5px rgba(0, 0, 0, 0.25); }
-.tweakui-ex-panel { position: absolute; right: 12px; bottom: 64px; z-index: 2001; width: 330px; max-width: calc(100% - 24px); border-width: 1px; border-style: solid; border-radius: 4px; box-shadow: 0 1px 8px rgba(0, 0, 0, 0.45); }
+.tweakui-ex-panel { position: absolute; right: 12px; bottom: 64px; z-index: 2001; width: 330px; max-width: calc(100% - 24px); max-height: calc(100% - 76px); overflow-y: auto; border-width: 1px; border-style: solid; border-radius: 4px; box-shadow: 0 1px 8px rgba(0, 0, 0, 0.45); }
 .tweakui-ex-panel[hidden], .tweakui-ex-panel [hidden] { display: none !important; }
 .tweakui-ex-head { display: flex; align-items: center; padding: 6px 10px; font-weight: bold; }
 .tweakui-ex-head .tweakui-ex-title { flex: 1; }

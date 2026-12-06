@@ -340,6 +340,62 @@ describe("exporting", () => {
         expect(t.s.calls.some(x => x.url === "/api/workers/cancel/job-1")).toBe(true);
     });
 
+    test("a check answered with an error (a restarting server) is tried again, not left hanging", async () => {
+        let checks = 0;
+        const t = await started(defaultRoutes({
+            "GET /api/workers/check/job-1": () => ++checks < 3 ? reply({detail: "Bad gateway"}, 502) : reply({ready: true})
+        }));
+        await t.c.run(ox.POLL);
+        await t.c.run(ox.POLL);
+        expect(t.navigate).not.toHaveBeenCalled();
+        await t.c.run(ox.POLL);
+        expect(t.navigate).toHaveBeenCalledWith("/api/workers/get/job-1?filename=Field-7-orthophoto-4cm.tif");
+    });
+
+    test("closing while the export starts asks first, and Stop cancels the job once the server names it", async () => {
+        let answer;
+        const t = open(defaultRoutes({
+            ["POST " + API]: body => body.dry_run ? defaultRoutes()("POST", API, body) : new Promise(r => { answer = r; })
+        }));
+        await flush();
+        await t.c.run(ox.DRY_DELAY);
+        t.e.downloadButton.click();
+        await flush();
+        t.e.cancelButton.click();
+        expect(t.e.ask.hidden).toBe(false);
+        t.e.stopButton.click();
+        expect(t.dialog.modal.parentNode).toBeNull();
+        answer({ok: true, status: 200, json: () => Promise.resolve({celery_task_id: "job-9", filename: "x.tif", deadline: 900})});
+        await flush();
+        await flush();
+        expect(t.s.calls.some(x => x.url === "/api/workers/cancel/job-9")).toBe(true);
+    });
+
+    test("the turn can't be changed while an export starts or runs", async () => {
+        const t = await started(defaultRoutes({"GET /api/workers/check/job-1": () => reply({ready: false})}));
+        expect(t.e.turnBox.disabled).toBe(true);
+        expect(t.e.northUp.disabled).toBe(true);
+        expect(t.e.dial.getAttribute("tabindex")).toBe("-1");
+        t.e.dial.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowRight", bubbles: true}));
+        await t.c.run(ox.POLL);
+        expect(t.dialog.turn()).toBe(0);
+        expect(t.e.turnBox.disabled).toBe(true);
+    });
+
+    test("a refusal drops the size check on its way, so its answer doesn't enable Download again", async () => {
+        const t = open();
+        await flush();
+        await t.c.run(ox.DRY_DELAY);
+        t.e.valueBox.value = "8";
+        t.e.valueBox.dispatchEvent(new Event("input"));
+        t.e.orthoTick.checked = false;
+        t.e.orthoTick.dispatchEvent(new Event("change"));
+        await t.c.run(ox.DRY_DELAY);
+        await flush();
+        expect(t.e.result.textContent).toBe("Tick at least one layer.");
+        expect(t.e.downloadButton.disabled).toBe(true);
+    });
+
     test("a job past its deadline (a restarted worker lost it) is given up", async () => {
         const t = await started(defaultRoutes({"GET /api/workers/check/job-1": () => reply({ready: false})}));
         await t.c.run(ox.POLL);

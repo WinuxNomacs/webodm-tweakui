@@ -337,7 +337,9 @@
 
         var choices = load(win);
         // starting: Download clicked, the server not yet answered
-        var infos = {}, natives = {}, dryTimer = null, drySeq = 0, job = null, closed = false, starting = false;
+        // keptFormat: the user's format while a task without RGB forces GeoTIFF (Raw)
+        var infos = {}, natives = {}, dryTimer = null, drySeq = 0, job = null, closed = false, starting = false,
+            keptFormat = null;
 
         // The markup: WebODM's FormDialog
         var modal = el(doc, "div", "modal form-dialog tweakui-export");
@@ -726,9 +728,9 @@
             dial.setAttribute("aria-valuenow", String(turn));
             dial.setAttribute("aria-valuetext", turnSentence(turn));
             dial.setAttribute("aria-disabled", blocked ? "true" : "false");
-            dial.setAttribute("tabindex", blocked || job ? "-1" : "0");
+            dial.setAttribute("tabindex", blocked || job || starting ? "-1" : "0");
             dial.classList.toggle("disabled", !!blocked);
-            turnBox.disabled = northUp.disabled = !!blocked || !!job;
+            turnBox.disabled = northUp.disabled = !!blocked || !!job || starting;
             if (!fromBox) turnBox.value = String(round(turn, 6));
             turnText.textContent = blocked || turnSentence(turn) + rectNote();
             turnText.classList.toggle("text-warning", !!blocked);
@@ -789,7 +791,7 @@
                 if (!drag.moved) {
                     drag.moved = true;
                     following = false;
-                    cancelLater(dryTimer);
+                    dropDryRun();
                     setResult("…", false);
                 }
                 drag.value -= DIAL_GAIN * wrapTurn(at - drag.last);
@@ -977,11 +979,23 @@
             return p;
         }
 
+        // A size check due or on its way, dropped
+        function dropDryRun() {
+            cancelLater(dryTimer);
+            drySeq++;
+        }
+
+        // The choices kept for next time; the user's format, not GeoTIFF (Raw) forced by a task without RGB
+        function remember() {
+            save(win, keptFormat === null ? choices : Object.assign({}, choices, {format: keptFormat}));
+        }
+
         // The output's size and name, asked of the server a moment after the last change
         function dryRun() {
             cancelLater(dryTimer);
             var p = params();
             if (p.error) {
+                drySeq++;
                 setResult(p.error, true);
                 return;
             }
@@ -1057,14 +1071,11 @@
         // The full size in another CRS, or of the area, or of several tasks (a dry run at full size), then the size
         // line
         function changed() {
-            save(win, choices);
+            remember();
             render();
-            if (!ticked().length) {
-                setResult("Tick at least one task.", true);
-                return;
-            }
-            if (!tickedLayers().length) {
-                setResult("Tick at least one layer.", true);
+            if (!ticked().length || !tickedLayers().length) {
+                dropDryRun();
+                setResult(ticked().length ? "Tick at least one layer." : "Tick at least one task.", true);
                 return;
             }
             var key = nativeKey();
@@ -1147,7 +1158,10 @@
             }
             request(doc, fetchFn, "GET", "/api/workers/check/" + encodeURIComponent(current.id)).then(ui.guard(NAME, function (r) {
                 if (job !== current) return;
-                if (!r.ok) throw new Error("Error " + r.status);
+                if (!r.ok) {
+                    missed(current);
+                    return;
+                }
                 current.misses = 0;
                 if (r.data.error) {
                     failed(r.data.error);
@@ -1160,15 +1174,19 @@
                     if (typeof r.data.progress === "number") progress(r.data.progress);
                     current.timer = later(ui.guard(NAME, check), POLL);
                 }
-            })).then(null, ui.guard(NAME, function () {
-                if (job !== current) return;
-                current.misses = (current.misses || 0) + 1;
-                if (current.misses >= RETRIES) failed("Lost touch with the server. Try again.");
-                else current.timer = later(ui.guard(NAME, check), POLL);
-            }));
+            }), ui.guard(NAME, function () { missed(current); }));
+        }
+
+        // A check unanswered or answered with an error (a restarting server): tried again, RETRIES times
+        function missed(current) {
+            if (job !== current) return;
+            current.misses = (current.misses || 0) + 1;
+            if (current.misses >= RETRIES) failed("Lost touch with the server. Try again.");
+            else current.timer = later(ui.guard(NAME, check), POLL);
         }
 
         function download() {
+            if (!ticked().length || !tickedLayers().length) return;
             var p = params();
             if (p.error) {
                 setResult(p.error, true);
@@ -1183,7 +1201,14 @@
             progress(null);
             request(doc, fetchFn, "POST", endpoint(), bodyOf(p.params)).then(ui.guard(NAME, function (r) {
                 starting = false;
-                if (closed) return;
+                if (closed) {
+                    // Closed while it started: the job is stopped, not left to run for nothing
+                    if (r.ok && r.data.celery_task_id) {
+                        request(doc, fetchFn, "POST", "/api/workers/cancel/" + encodeURIComponent(r.data.celery_task_id))
+                            .then(null, function () { /* the server cleans up after 24 hours anyway */ });
+                    }
+                    return;
+                }
                 if (!r.ok) {
                     exporting(false);
                     showError(r.data.detail || "Error " + r.status);
@@ -1235,7 +1260,7 @@
         }
 
         function requestClose() {
-            if (job) showAsk();
+            if (job || starting) showAsk();
             else hide();
         }
 
@@ -1274,7 +1299,7 @@
         valueBox.addEventListener("input", ui.guard(NAME, function () {
             choices.value = valueBox.value;
             if (choices.mode === "resolution") choices.preset = null;
-            save(win, choices);
+            remember();
             PRESETS.forEach(function (k) { presetButtons[k].classList.remove("active"); });
             dryRun();
         }));
@@ -1311,7 +1336,7 @@
             changed();
         }));
         dial.addEventListener("pointerdown", ui.guard(NAME, function (e) {
-            if (turnBlocked() || job) return;
+            if (turnBlocked() || job || starting) return;
             e.preventDefault();
             drag = {id: e.pointerId, last: pointerAngle(e), value: turn, moved: false, frame: false};
             dial.classList.add("tweakui-export-dial-dragging");
@@ -1327,7 +1352,7 @@
             }));
         });
         dial.addEventListener("keydown", ui.guard(NAME, function (e) {
-            if (turnBlocked() || job) return;
+            if (turnBlocked() || job || starting) return;
             var step = e.shiftKey ? 15 : 1, keys = {ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step,
                 PageUp: 15, PageDown: -15};
             if (e.key === "Home") {
@@ -1433,7 +1458,13 @@
             for (var i = 0; i < formatSelect.options.length; i++) {
                 formatSelect.options[i].disabled = plain.length > 0 && formatSelect.options[i].value !== "gtiff-raw";
             }
-            if (plain.length) choices.format = "gtiff-raw";
+            if (plain.length) {
+                if (choices.format !== "gtiff-raw" && keptFormat === null) keptFormat = choices.format;
+                choices.format = "gtiff-raw";
+            } else if (keptFormat !== null) {
+                choices.format = keptFormat;
+                keptFormat = null;
+            }
             rgbHint.hidden = !plain.length;
             rgbHint.textContent = ids.length > 1 ?
                 plain.map(nameOf).join(", ") + (plain.length > 1 ? " have" : " has") +
