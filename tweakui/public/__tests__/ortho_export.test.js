@@ -59,7 +59,8 @@ function open(routes, extra = {}) {
     const c = clock();
     const navigate = jest.fn();
     const dialog = ox.openDialog(document, window, {project: "7", task: "abc"},
-        Object.assign({fetch: s.fetch, $: null, navigate, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, now: c.now}, extra));
+        Object.assign({fetch: s.fetch, $: null, navigate, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, now: c.now,
+            requestAnimationFrame: fn => fn()}, extra));
     return {dialog, s, c, navigate, e: dialog.elements};
 }
 
@@ -818,29 +819,76 @@ describe("the turn: the dial, the preview and the North Arrow", () => {
         expect(ox.turnSentence(180)).toBe("Up points south: north is straight down. Measured from the CRS's grid north.");
     });
 
-    test("dragging the needle sets the turn, which the size check sends and its line names", async () => {
+    // A point on the dial (72 px, its middle at 36, 36) at an angle clockwise from up, 30 px out
+    const at = deg => [36 + 30 * Math.sin(deg * Math.PI / 180), 36 - 30 * Math.cos(deg * Math.PI / 180)];
+
+    test("dragging the card turns it 0.9° for each degree the pointer goes round, the size checked once let go", async () => {
         const {dialog, s, c, e} = await ready();
         expect(e.turnText.textContent).toBe("North up.");
         expect(e.dial.getAttribute("role")).toBe("slider");
-        // North dragged to the dial's left: up points 90° east of north
-        pointer(e.dial, "pointerdown", 0, 36);
-        pointer(e.dial, "pointerup", 0, 36);
-        expect(dialog.turn()).toBe(90);
-        expect(e.needle.getAttribute("transform")).toBe("rotate(-90)");
-        expect(e.turnBox.value).toBe("90");
-        expect(e.dial.getAttribute("aria-valuenow")).toBe("90");
-        expect(e.turnText.textContent).toMatch(/^Up points 90° east of north/);
+        expect(ox.DIAL_GAIN).toBe(0.9);
+        const dries = () => s.calls.filter(x => x.body && x.body.dry_run).length;
+        const before = dries();
+        // Grabbed at the top and taken round to the left: 90° anticlockwise turns the card 81°, north to the left
+        pointer(e.dial, "pointerdown", ...at(0));
+        expect(dialog.turn()).toBe(0);
+        pointer(e.dial, "pointermove", ...at(-45));
+        pointer(e.dial, "pointermove", ...at(-90));
+        expect(dialog.turn()).toBe(81);
+        expect(e.card.getAttribute("transform")).toBe("rotate(-81)");
+        expect(e.turnBox.value).toBe("81");
+        expect(e.dial.getAttribute("aria-valuenow")).toBe("81");
+        expect(e.turnText.textContent).toMatch(/^Up points 81° east of north/);
+        expect(e.result.textContent).toBe("…");
         await c.run(ox.DRY_DELAY);
-        expect(lastDry(s).body.turn).toBe(90);
-        expect(e.result.textContent).toBe("1234 x 1300 px, turned 90°, about 4.59 MB before compression: Field-7-orthophoto.tif");
-        // Dragged on, to the bottom right
-        pointer(e.dial, "pointerdown", 36, 36 - 0.0001);
-        pointer(e.dial, "pointermove", 72, 72);
-        expect(dialog.turn()).toBe(-135);
+        expect(dries()).toBe(before);
+        pointer(e.dial, "pointerup", ...at(-90));
+        await c.run(ox.DRY_DELAY);
+        expect(dries()).toBe(before + 1);
+        expect(lastDry(s).body.turn).toBe(81);
+        expect(e.result.textContent).toBe("1234 x 1300 px, turned 81°, about 4.59 MB before compression: Field-7-orthophoto.tif");
+        // Grabbed anywhere, it carries on from where it is: no jump to the pointer; round past south it wraps
+        pointer(e.dial, "pointerdown", ...at(170));
+        expect(dialog.turn()).toBe(81);
+        pointer(e.dial, "pointermove", ...at(90));
+        expect(dialog.turn()).toBe(153);
+        pointer(e.dial, "pointermove", ...at(0));
+        expect(dialog.turn()).toBe(-126);
+        pointer(e.dial, "pointermove", ...at(-90));
+        expect(dialog.turn()).toBe(-45);
+        pointer(e.dial, "pointerup", 0, 0);
         // A move without the button down does nothing
-        pointer(e.dial, "pointerup", 72, 72);
-        pointer(e.dial, "pointermove", 0, 0);
-        expect(dialog.turn()).toBe(-135);
+        pointer(e.dial, "pointermove", ...at(90));
+        expect(dialog.turn()).toBe(-45);
+    });
+
+    test("the middle of the dial is ignored, a click alone changes nothing, and the preview turns with a drag", async () => {
+        const {dialog, s, c, e} = await ready();
+        await flush();
+        Object.defineProperty(e.previewImg, "naturalWidth", {value: 200});
+        Object.defineProperty(e.previewImg, "naturalHeight", {value: 100});
+        const before = s.calls.length;
+        pointer(e.dial, "pointerdown", ...at(0));
+        pointer(e.dial, "pointerup", ...at(0));
+        await c.run(ox.DRY_DELAY);
+        expect(s.calls.length).toBe(before);
+        // Through the middle (within 12% of its width): those moves don't count
+        pointer(e.dial, "pointerdown", ...at(0));
+        pointer(e.dial, "pointermove", 36, 36 + 4);
+        pointer(e.dial, "pointermove", 36 + 1, 36 - 2);
+        expect(dialog.turn()).toBe(0);
+        pointer(e.dial, "pointermove", ...at(100));
+        pointer(e.dial, "pointermove", ...at(110));
+        expect(dialog.turn()).toBe(-9);
+        // The preview, made north up, turned 9° clockwise with the card and shrunk to fit its box
+        const fit = Math.min(200 / (200 * Math.cos(Math.PI / 20) + 100 * Math.sin(Math.PI / 20)),
+            100 / (200 * Math.sin(Math.PI / 20) + 100 * Math.cos(Math.PI / 20)));
+        expect(e.previewImg.style.transform).toBe("rotate(9deg) scale(" + Math.round(fit * 1e4) / 1e4 + ")");
+        pointer(e.dial, "pointerup", ...at(110));
+        await c.run(ox.DRY_DELAY);
+        await flush();
+        // The new preview, made at -9°: straight again
+        expect(e.previewImg.style.transform).toBe("");
     });
 
     test("keys turn it a degree, 15 with Shift, Home and North Up back to north; the box takes decimals", async () => {
@@ -912,7 +960,8 @@ describe("the turn: the dial, the preview and the North Arrow", () => {
         async function openRect(rect = RECT) {
             const s = rectServer(), c = clock();
             const dialog = ox.openDialog(document, window, {project: "7", task: "abc"},
-                {fetch: s.fetch, $: null, navigate: jest.fn(), setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, now: c.now},
+                {fetch: s.fetch, $: null, navigate: jest.fn(), setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, now: c.now,
+                    requestAnimationFrame: fn => fn()},
                 {area: AREA, rect, areaLabel: "Rectangle, 40.00 x 30.00 m", tasks: [{id: "abc", name: "", ticked: true}]});
             await flush();
             await c.run(ox.DRY_DELAY);
@@ -928,7 +977,7 @@ describe("the turn: the dial, the preview and the North Arrow", () => {
             expect(s.calls.filter(x => x.body && x.body.preview).pop().body).not.toHaveProperty("turn");
             expect(dialog.turn()).toBe(-30.73);
             expect(e.turnBox.value).toBe("-30.73");
-            expect(e.needle.getAttribute("transform")).toBe("rotate(30.73)");
+            expect(e.card.getAttribute("transform")).toBe("rotate(30.73)");
             expect(e.turnText.textContent).toBe("Up points 30.73° west of north: north is 30.73° to the right of up. " +
                 "Measured from the CRS's grid north. Set by the rectangle.");
             expect(e.result.textContent).toBe("1000 x 750 px, 40 x 30 m, turned -30.73°, about 2.15 MB before compression: " +
@@ -967,8 +1016,9 @@ describe("the turn: the dial, the preview and the North Arrow", () => {
             await flush();
             expect(lastDry(s).body.turn).toBe(0);
             expect(e.turnText.textContent).toMatch(/^North up\. The rectangle is cut/);
-            // Dragged to -31 (whole degrees), within half a degree of its turn: the dial snaps onto it
-            pointer(e.dial, "pointerdown", 36 + 30 * Math.sin(30.9 * Math.PI / 180), 36 - 30 * Math.cos(30.9 * Math.PI / 180));
+            // Dragged to -31 (whole degrees: 34.4° round at 0.9), within half a degree of its turn: the dial snaps onto it
+            pointer(e.dial, "pointerdown", 36, 6);
+            pointer(e.dial, "pointermove", 36 + 30 * Math.sin(34.4 * Math.PI / 180), 36 - 30 * Math.cos(34.4 * Math.PI / 180));
             pointer(e.dial, "pointerup", 0, 0);
             expect(dialog.turn()).toBe(-30.73);
         });

@@ -141,14 +141,17 @@ An area's zip also holds the shape as `boundary.dxf` and `boundary.geojson`, to 
 
 ### Turning the image
 
-![The Export dialog for a rectangle turned on the map: the dial following it with its needle where north lands, the degrees box, the sentence ending "Set by the rectangle.", the North Arrow ticked and the preview of the turned image](../tweakui/public/previews/ortho-export-turn.webp)
+![The Export dialog for a rectangle turned on the map: the dial's compass card following it with its N where north lands, the degrees box, the sentence ending "Set by the rectangle.", the North Arrow ticked and the preview of the turned image](../tweakui/public/previews/ortho-export-turn.webp)
 
 The **Turn** row turns the exported image so another direction is up, such as a building's wall or a property line,
 as site plans and drawings often are. Everything in the image keeps its place on the ground; only which way is up
 changes.
 
-- **The dial** is the image, and its **N** needle shows where north lands on it: drag the needle, or focus the dial
-  and use the arrow keys (a degree each, 15 with Shift; Home goes back to north up).
+- **The dial** is a compass: the mark at its top is the image's up, and the card turns under it so its **N** shows
+  where north lands on the image. Drag the card round, from anywhere on it (it turns from where it is, a little
+  slower than the pointer, for finer control; the very middle is ignored), or focus the dial and use the arrow keys
+  (a degree each, 15 with Shift; Home goes back to north up). While you drag, the preview turns with it; the size and
+  a new preview come when you let go.
 - **The box** is the bearing of the image's up, in degrees clockwise from north, -180 to 180 (a decimal comma works
   too): 30 means up points 30° east of north, so north is 30° to the left of up. The sentence under it says so in
   words. **North Up** sets it back to 0.

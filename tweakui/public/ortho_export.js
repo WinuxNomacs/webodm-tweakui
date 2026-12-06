@@ -32,6 +32,8 @@
     var STORE = "tweakui-ortho-export";
     // How often a job is checked, how many failed checks in a row end the wait, the dry run's pause after a change
     var POLL = 2000, RETRIES = 10, DRY_DELAY = 300;
+    // The dial: degrees turned for each degree the pointer goes round it; the middle ignored, as a share of its width
+    var DIAL_GAIN = 0.9, DIAL_DEAD = 0.12;
     var PRESETS = [1, 2, 4, 8, 16];
     var IDS = /\/api\/projects\/([^/]+)\/tasks\/([^/]+)\/download\/(?:orthophoto|dsm|dtm)\.tif$/;
     // Each entry: after which item, its label, the layer the dialog starts with ticked
@@ -289,6 +291,8 @@
         var $ = deps.$ !== undefined ? deps.$ : win.jQuery;
         var navigate = deps.navigate || function (url) { win.location.href = url; };
         var later = deps.setTimeout || function (fn, ms) { return win.setTimeout(fn, ms); };
+        var frame = deps.requestAnimationFrame || (win.requestAnimationFrame ?
+            function (fn) { return win.requestAnimationFrame(fn); } : function (fn) { return later(fn, 16); });
         var cancelLater = deps.clearTimeout || function (t) { win.clearTimeout(t); };
         var now = deps.now || function () { return Date.now(); };
         options = options || {};
@@ -616,15 +620,17 @@
             }), function () { /* without it the server paints the area's own range */ });
         }
 
-        // Turn: the dial (its N needle where north lands on the image), the box, North Up, the sentence, the preview
+        // Turn: the dial (a compass card, its N where north lands on the image), the box, North Up, the sentence, the preview
         // and the North Arrow
         // following: the turn is the rectangle's (none sent: the server's answer says what it is) until the user
         // turns the dial; rectTurn: the rectangle's turn in the CRS's grid, from the last answer
-        var turn = 0, previewUrl = null, previewSeq = 0, following = !!rect, rectTurn = null;
+        // previewTurn: the turn the preview shown was made at, so it turns with the dial until the next comes
+        var turn = 0, previewUrl = null, previewSeq = 0, previewTurn = null, following = !!rect, rectTurn = null;
         var turnRow = row(doc, "Turn:");
         var turnLine = el(doc, "div", "tweakui-export-turn");
-        // The face a round box in the theme's colours (WebODM's theme-* classes); the frame and needle drawn in
-        // currentColor
+        // The face a nautical compass in the theme's colours (WebODM's theme-* classes, drawn in currentColor): its
+        // card turns so the card's N points to north, under a fixed lubber mark at the top, the image's up, so the card
+        // reads the turn under the mark
         var dial = el(doc, "div", "tweakui-export-dial theme-secondary theme-border theme-color-primary");
         var face = doc.createElementNS(SVG, "svg");
         face.setAttribute("viewBox", "-50 -50 100 100");
@@ -641,13 +647,28 @@
             parent.appendChild(node);
             return node;
         }
-        // The image's frame: its up is the dial's up
-        svg("rect", {x: "-24", y: "-30", width: "48", height: "60", rx: "3", "class": "tweakui-export-dial-frame"}, face);
-        var needle = svg("g", {"class": "tweakui-export-dial-needle theme-color-button-primary"}, face);
-        svg("path", {d: "M0,-38 L6,-8 L0,-13 L-6,-8 Z"}, needle);
-        svg("line", {x1: "0", y1: "-8", x2: "0", y2: "30"}, needle);
-        var needleN = svg("text", {x: "0", y: "-40", "text-anchor": "middle"}, needle);
-        needleN.textContent = "N";
+        var card = svg("g", {"class": "tweakui-export-dial-card"}, face);
+        // Ticks every 5°, longer every 30°
+        for (var deg = 0; deg < 360; deg += 5) {
+            var rad = deg * Math.PI / 180, major = deg % 30 === 0, inner = major ? 38 : 42;
+            svg("line", {x1: round(45 * Math.sin(rad), 3), y1: round(-45 * Math.cos(rad), 3), x2: round(inner * Math.sin(rad), 3),
+                y2: round(-inner * Math.cos(rad), 3), "class": major ? "tweakui-export-dial-tick-major" : "tweakui-export-dial-tick"}, card);
+        }
+        // The rose: eight points, each a dark and a light half, the cardinal ones longer and drawn last; north's in the
+        // theme's danger colour
+        [45, 135, 225, 315, 90, 180, 270, 0].forEach(function (at) {
+            var cardinal = at % 90 === 0, tip = cardinal ? 27 : 17, side = cardinal ? 4.5 : 3.5;
+            var point = svg("g", {transform: "rotate(" + at + ")", "class": at === 0 ? "theme-color-button-danger" : ""}, card);
+            svg("path", {d: "M0,-" + tip + " L0,0 L-" + side + ",-" + side + " Z", "class": "tweakui-export-dial-rose-dark"}, point);
+            svg("path", {d: "M0,-" + tip + " L0,0 L" + side + ",-" + side + " Z", "class": "tweakui-export-dial-rose-light"}, point);
+        });
+        ["N", "E", "S", "W"].forEach(function (letter, i) {
+            var label = svg("text", {x: "0", y: "-31", transform: "rotate(" + i * 90 + ")", "text-anchor": "middle",
+                "dominant-baseline": "central", "class": "tweakui-export-dial-letter" + (i ? "" : " theme-color-button-danger")}, card);
+            label.textContent = letter;
+        });
+        svg("circle", {cx: "0", cy: "0", r: "2.5", "class": "tweakui-export-dial-pivot"}, card);
+        svg("path", {d: "M-5,-53 L5,-53 L0,-43 Z", "class": "tweakui-export-dial-lubber theme-color-button-primary"}, face);
         var turnBox = el(doc, "input", "form-control tweakui-export-turn-box");
         turnBox.type = "text";
         turnBox.setAttribute("inputmode", "decimal");
@@ -698,7 +719,10 @@
 
         function renderTurn(fromBox) {
             var blocked = turnBlocked();
-            needle.setAttribute("transform", "rotate(" + (-turn) + ")");
+            card.setAttribute("transform", "rotate(" + (-turn) + ")");
+            var spin = blocked || previewTurn === null ? 0 : wrapTurn(previewTurn - turn);
+            previewImg.style.transform = Math.abs(spin) > 1e-6 ?
+                "rotate(" + round(spin, 6) + "deg) scale(" + round(spinFit(spin), 4) + ")" : "";
             dial.setAttribute("aria-valuenow", String(turn));
             dial.setAttribute("aria-valuetext", turnSentence(turn));
             dial.setAttribute("aria-disabled", blocked ? "true" : "false");
@@ -712,6 +736,13 @@
             arrowLabel.hidden = !tickedLayers().some(function (id) {
                 return ARROW_FORMATS.indexOf(id === "orthophoto" ? choices.format : layers[id].format) !== -1;
             });
+        }
+
+        // The preview turned by spin degrees shrunk to fit its box (the box around a turned image is larger)
+        function spinFit(spin) {
+            var w = previewImg.naturalWidth || 1, h = previewImg.naturalHeight || 1, a = spin * Math.PI / 180;
+            var cos = Math.abs(Math.cos(a)), sin = Math.abs(Math.sin(a));
+            return Math.min(w / (w * cos + h * sin), h / (w * sin + h * cos));
         }
 
         // What the turn does to a drawn rectangle: set by it, or cutting it from a box
@@ -741,15 +772,54 @@
             dryRun();
         }
 
-        // The pointer's angle around the dial's middle, clockwise from up: where north is dragged to
-        function dragTo(e) {
+        // A drag turns the card from where it is grabbed, DIAL_GAIN of a degree for each degree the pointer goes round
+        // (not straight to the pointer: on a small dial that is twitchy), in whole degrees; near the middle, where the
+        // pointer's angle jumps, it is ignored. Drawn once a frame; the size and the preview asked when it is let go
+        var drag = null;
+        function pointerAngle(e) {
             var box = dial.getBoundingClientRect();
             var dx = e.clientX - (box.left + box.width / 2), dy = e.clientY - (box.top + box.height / 2);
-            if (!dx && !dy) return;
-            setTurn(-Math.round(Math.atan2(dx, -dy) * 180 / Math.PI), false, true);
+            if (Math.sqrt(dx * dx + dy * dy) < box.width * DIAL_DEAD) return null;
+            return Math.atan2(dx, -dy) * 180 / Math.PI;
         }
 
-        function showPreview(text, url) {
+        function dragMove(e) {
+            var at = pointerAngle(e);
+            if (at !== null && drag.last !== null) {
+                if (!drag.moved) {
+                    drag.moved = true;
+                    following = false;
+                    cancelLater(dryTimer);
+                    setResult("…", false);
+                }
+                drag.value -= DIAL_GAIN * wrapTurn(at - drag.last);
+                if (!drag.frame) {
+                    drag.frame = true;
+                    frame(ui.guard(NAME, dragDraw));
+                }
+            }
+            drag.last = at;
+        }
+
+        function dragDraw() {
+            if (!drag) return;
+            drag.frame = false;
+            turn = wrapTurn(snapped(Math.round(drag.value)));
+            renderTurn();
+        }
+
+        function dragEnd() {
+            var done = drag;
+            drag = null;
+            dial.classList.remove("tweakui-export-dial-dragging");
+            if (!done || !done.moved) return;
+            turn = wrapTurn(snapped(Math.round(done.value)));
+            renderTurn();
+            dryRun();
+        }
+
+        function showPreview(text, url, madeAt) {
+            previewTurn = url && typeof madeAt === "number" ? madeAt : null;
             if (previewUrl && previewUrl !== url && win.URL && win.URL.revokeObjectURL) win.URL.revokeObjectURL(previewUrl);
             previewUrl = url || null;
             previewImg.hidden = !url;
@@ -758,10 +828,11 @@
             previewNote.textContent = text || "";
             previewNote.hidden = !text;
             previewBox.classList.remove("tweakui-export-preview-waiting");
+            renderTurn(true);
         }
 
         // The export as it will come out, asked of the server once its size is checked; a late answer is dropped
-        function askPreview(params) {
+        function askPreview(params, madeAt) {
             if (!win.URL || !win.URL.createObjectURL || !win.Blob) return;
             var seq = ++previewSeq;
             previewBox.classList.add("tweakui-export-preview-waiting");
@@ -772,7 +843,7 @@
                 return res.blob();
             }).then(ui.guard(NAME, function (blob) {
                 if (seq !== previewSeq || closed) return;
-                if (blob) showPreview("", win.URL.createObjectURL(blob));
+                if (blob) showPreview("", win.URL.createObjectURL(blob), madeAt);
                 else showPreview("No preview for this export.");
             }), ui.guard(NAME, function () {
                 if (seq !== previewSeq || closed) return;
@@ -925,7 +996,7 @@
                         showPreview("No preview for this export.");
                         return;
                     }
-                    askPreview(p.params);
+                    askPreview(p.params, typeof r.data.turn === "number" ? r.data.turn : 0);
                     rectTurn = typeof r.data.rect_turn === "number" ? r.data.rect_turn : null;
                     if (following && !turnBlocked() && typeof r.data.turn === "number") turn = r.data.turn;
                     renderTurn(!following);
@@ -1239,21 +1310,20 @@
             choices.north_arrow = arrowBox.checked;
             changed();
         }));
-        var dragging = null;
         dial.addEventListener("pointerdown", ui.guard(NAME, function (e) {
             if (turnBlocked() || job) return;
             e.preventDefault();
-            dragging = e.pointerId;
+            drag = {id: e.pointerId, last: pointerAngle(e), value: turn, moved: false, frame: false};
+            dial.classList.add("tweakui-export-dial-dragging");
             if (dial.setPointerCapture) dial.setPointerCapture(e.pointerId);
             dial.focus();
-            dragTo(e);
         }));
         dial.addEventListener("pointermove", ui.guard(NAME, function (e) {
-            if (dragging === e.pointerId) dragTo(e);
+            if (drag && drag.id === e.pointerId) dragMove(e);
         }));
         ["pointerup", "pointercancel"].forEach(function (type) {
             dial.addEventListener(type, ui.guard(NAME, function (e) {
-                if (dragging === e.pointerId) dragging = null;
+                if (drag && drag.id === e.pointerId) dragEnd();
             }));
         });
         dial.addEventListener("keydown", ui.guard(NAME, function (e) {
@@ -1421,7 +1491,7 @@
                 actions: actions, modeButtons: modeButtons, presetButtons: presetButtons, backgrounds: backgrounds,
                 backgroundRow: backgroundRow.row, subtitle: subtitle, unit: unit, taskBoxes: taskBoxes,
                 tasksRow: tasksRow.row, rgbHint: rgbHint, orthoTick: orthoTick, orthoHead: orthoHead,
-                formatRow: formatRow.row, turnRow: turnRow.row, dial: dial, needle: needle, turnBox: turnBox,
+                formatRow: formatRow.row, turnRow: turnRow.row, dial: dial, card: card, turnBox: turnBox,
                 northUp: northUp, turnText: turnText, arrowBox: arrowBox, arrowLabel: arrowLabel, previewImg: previewImg,
                 previewNote: previewNote}, layers: layers, turn: function () { return turn; }};
     }
@@ -1453,5 +1523,6 @@
     return {start: start, SELECTORS: SELECTORS, idsOf: idsOf, addEntries: addEntries, displayUnit: displayUnit,
         sizeParams: sizeParams, round: round, size: size, load: load, save: save, openDialog: openDialog,
         parseTurn: parseTurn, wrapTurn: wrapTurn, turnSentence: turnSentence, quartersApart: quartersApart,
-        LABEL: LABEL, ENTRY: ENTRY, STORE: STORE, POLL: POLL, RETRIES: RETRIES, DRY_DELAY: DRY_DELAY};
+        LABEL: LABEL, ENTRY: ENTRY, STORE: STORE, POLL: POLL, RETRIES: RETRIES, DRY_DELAY: DRY_DELAY,
+        DIAL_GAIN: DIAL_GAIN, DIAL_DEAD: DIAL_DEAD};
 });
