@@ -18,6 +18,9 @@ function fakeMap() {
         getContainer: () => container,
         mouseEventToLatLng: e => ({lat: 30 - e.clientY * 1e-5, lng: -90 + e.clientX * 1e-5}),
         latLngToContainerPoint: p => ({x: (p.lng + 90) / 1e-5, y: (30 - p.lat) / 1e-5}),
+        containerPointToLatLng: p => ({lat: 30 - p.y * 1e-5, lng: -90 + p.x * 1e-5}),
+        events: {},
+        on(ev, fn) { this.events[ev] = fn; return this; },
         getCenter: () => ({lat: 29.995, lng: -89.995}),
         removeLayer: l => { layers.delete(l); },
         eachLayer: fn => [...layers].forEach(fn),
@@ -34,7 +37,13 @@ function fakeL() {
         const handlers = {};
         const m = {
             at, options, marker: true,
-            addTo(map) { map.layers.add(m); return m; },
+            addTo(map) {
+                map.layers.add(m);
+                m.element = document.createElement("div");
+                m.element.innerHTML = (options.icon && options.icon.html) || "";
+                return m;
+            },
+            getElement: () => m.element,
             getLatLng: () => m.at,
             setLatLng(p) { m.at = p; return m; },
             on(ev, fn) { handlers[ev] = fn; return m; },
@@ -75,7 +84,10 @@ function setup() {
 }
 
 const paths = map => [...map.layers].filter(l => !l.marker);
-const markers = map => [...map.layers].filter(l => l.marker);
+// The shape's handles (corners, then the middle), without the rotate handle and the lengths
+const markers = map => [...map.layers].filter(l => l.marker && /tweakui-ex-(corner|middle)/.test(l.options.icon.className));
+const labelsOf = map => [...map.layers].filter(l => l.marker && l.options.icon.className === "tweakui-ex-length");
+const rotatorOf = map => [...map.layers].filter(l => l.marker && /tweakui-ex-rotate/.test(l.options.icon.className))[0];
 const near = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
 
 beforeAll(() => { core.install(window); });
@@ -93,7 +105,8 @@ describe("drawing a rectangle", () => {
         const s = draw.shape();
         expect(s.kind).toBe("rectangle");
         expect(draw.points()).toHaveLength(4);
-        expect(near(s.a.lat, at(100, 100).lat) && near(s.b.lng, at(300, 200).lng)).toBe(true);
+        expect(draw.points()[0]).toEqual(at(100, 100));
+        expect(near(draw.points()[2].lat, at(300, 200).lat) && near(draw.points()[2].lng, at(300, 200).lng)).toBe(true);
         expect(markers(map)).toHaveLength(5);
         expect(draw.kind()).toBeNull();
         expect(map.dragging.enabled()).toBe(true);
@@ -127,10 +140,11 @@ describe("drawing a rectangle", () => {
         drag(map, [100, 100], [300, 200]);
         draw.begin("circle");
         expect(draw.shape()).toBeNull();
-        expect(markers(map)).toHaveLength(0);
+        expect([...map.layers].filter(l => l.marker)).toHaveLength(0);
         drag(map, [500, 500], [600, 500]);
         expect(draw.shape().kind).toBe("circle");
-        expect(paths(map)).toHaveLength(2);
+        // Its line and halo, and the dashed diameter
+        expect(paths(map)).toHaveLength(3);
     });
 });
 
@@ -232,9 +246,9 @@ describe("editing", () => {
         const [corner] = markers(map);
         const opposite = draw.points()[2];
         corner.drag(at(50, 50));
-        const s = draw.shape();
-        expect(s.a).toEqual(at(50, 50));
-        expect(s.b).toEqual(opposite);
+        const [first, , far] = draw.points();
+        expect(near(first.lat, at(50, 50).lat) && near(first.lng, at(50, 50).lng)).toBe(true);
+        expect(near(far.lat, opposite.lat) && near(far.lng, opposite.lng)).toBe(true);
     });
 
     test("each corner of a rectangle follows the pointer through a whole drag, the opposite corner kept", () => {
@@ -253,8 +267,8 @@ describe("editing", () => {
             }
             handle.fire("dragend");
             const corners = draw.points();
-            expect(corners[i]).toEqual(handle.at);
-            expect(corners[(i + 2) % 4]).toEqual(opposite);
+            expect(near(corners[i].lat, handle.at.lat) && near(corners[i].lng, handle.at.lng)).toBe(true);
+            expect(near(corners[(i + 2) % 4].lat, opposite.lat) && near(corners[(i + 2) % 4].lng, opposite.lng)).toBe(true);
         }
     });
 
@@ -382,7 +396,7 @@ describe("the panel", () => {
         expect(e.hint.textContent).toContain("Press and drag");
         drag(map, [100, 100], [300, 200]);
         expect(e.shapeLine.hidden).toBe(false);
-        expect(e.shapeLine.textContent).toBe("Rectangle, 2.15 ha");
+        expect(e.shapeLine.textContent).toBe("Rectangle, 192.97 x 110.85 m, 2.14 ha");
         expect(e.exportButton.hidden).toBe(false);
         e.exportButton.click();
         expect(open).toHaveBeenCalledTimes(1);
@@ -402,7 +416,7 @@ describe("the panel", () => {
         c.show(true);
         e.tools.rectangle.click();
         drag(map, [100, 100], [300, 200]);
-        expect(e.shapeLine.textContent).toBe("Rectangle, 5.3 acres");
+        expect(e.shapeLine.textContent).toBe("Rectangle, 633.12 x 363.69 ft, 5.29 acres");
     });
 
     test("Whole Map opens the dialog without an area; Clear and closing remove the shape", () => {
@@ -515,5 +529,267 @@ describe("the button and the page", () => {
         map.host.appendChild(row);
         hooks.controls({map, tiles: [{type: "pointcloud"}]});
         expect(row.querySelector(".tweakui-ex-button")).toBeNull();
+    });
+});
+
+describe("lengths on the WGS84 ellipsoid", () => {
+    // Geodesic lengths from pyproj's Geod(ellps="WGS84") (2026-12-06)
+    test("match the ellipsoid's geodesics to the millimetre at a site's scale", () => {
+        expect(Math.abs(om.distance({lat: 29.999, lng: -89.999}, {lat: 29.999, lng: -89.997}) - 192.97449520963355)).toBeLessThan(0.001);
+        expect(Math.abs(om.distance({lat: 29.999, lng: -89.999}, {lat: 29.998, lng: -89.999}) - 110.85241721621419)).toBeLessThan(0.001);
+        expect(Math.abs(om.distance({lat: 45, lng: 10}, {lat: 45.0009, lng: 10.0013}) - 143.2130892617837)).toBeLessThan(0.001);
+    });
+
+    test("a point found by distance and bearing is that far away", () => {
+        const from = {lat: 52.1, lng: 5.3};
+        [0, 37, 90, 200, 315].forEach(b => expect(Math.abs(om.distance(from, om.destination(from, 150, b)) - 150)).toBeLessThan(1e-6));
+    });
+
+    test("typed lengths read a decimal point or comma, in the unit system's unit, and nothing else", () => {
+        expect(om.parseLength("150", "metric")).toBe(150);
+        expect(om.parseLength(" 251,937 ", "metric")).toBeCloseTo(251.937, 9);
+        expect(om.parseLength("100", "imperial")).toBeCloseTo(30.48, 9);
+        expect(om.parseLength("100", "imperialUS")).toBeCloseTo(100 * 1200 / 3937, 9);
+        ["", "0", "-5", "abc", "1e3", "1.2.3", "200000"].forEach(t => expect(om.parseLength(t, "metric")).toBeNull());
+        expect(om.formatLength(30.48, "imperial")).toBe("100.00 ft");
+        expect(om.formatLength(1, "imperialUS")).toBe("3.28 ft (US)");
+    });
+});
+
+describe("a polygon's side typed", () => {
+    // An L-shaped outline, in metres east and north of its first corner (the top left), clockwise
+    function outline(origin) {
+        const f = om.frame(origin);
+        return [[0, 0], [10, 0], [10, -10], [4, -10], [4, -4], [0, -4]].map(([x, y]) => f.latLng({x, y}));
+    }
+    const lengths = pts => pts.map((p, i) => om.distance(p, pts[(i + 1) % pts.length]));
+
+    test("stretches it: the far half moves, so the L stays square, and the first corner stays", () => {
+        const origin = {lat: 40, lng: -3};
+        const pts = outline(origin);
+        const before = lengths(pts);
+        const after = om.stretch(pts, 0, 11);
+        const now = lengths(after);
+        expect(after[0]).toEqual(origin);
+        expect(now[0]).toBeCloseTo(11, 6);
+        // The bottom grows with the top; the other sides keep their lengths
+        expect(now[2]).toBeCloseTo(before[2] + 1, 3);
+        [1, 3, 4, 5].forEach(i => expect(now[i]).toBeCloseTo(before[i], 3));
+    });
+
+    test("the side back to the first corner moves the corners before its middle instead, the first corner staying", () => {
+        const origin = {lat: 40, lng: -3};
+        const pts = outline(origin);
+        const before = lengths(pts);
+        const after = om.stretch(pts, 5, 6);
+        const now = lengths(after);
+        expect(after[0]).toEqual(origin);
+        expect(now[5]).toBeCloseTo(6, 6);
+        // The left side (5 to 0) grows downwards: the lower part moves down, so the right side grows with it
+        expect(now[1]).toBeCloseTo(before[1] + 2, 3);
+        [0, 2, 3, 4].forEach(i => expect(now[i]).toBeCloseTo(before[i], 3));
+    });
+});
+
+describe("lengths on the map and in the panel", () => {
+    function panel() {
+        const map = fakeMap(), L = fakeL(), open = jest.fn();
+        const layer = {options: {bounds: {getSouth: () => 29.99, getWest: () => -90, getNorth: () => 30, getEast: () => -89.99}, zIndex: 13}};
+        layer[Symbol.for("meta")] = {type: "orthophoto", task: {id: "abc", project: 7}};
+        map.layers.add(layer);
+        const c = om.controller(document, window, L, map, map.host, open);
+        c.show(true);
+        return {map, c, open, e: c.elements};
+    }
+    const type = (input, text) => { input.value = text; input.dispatchEvent(new Event("input")); };
+    const texts = map => labelsOf(map).map(m => m.getElement().firstChild.textContent);
+
+    test("a rectangle shows its width and height on each side and in two boxes", () => {
+        const {map, c} = panel();
+        c.elements.tools.rectangle.click();
+        drag(map, [100, 100], [300, 200]);
+        expect(texts(map)).toEqual(["192.97 m", "110.85 m", "192.97 m", "110.85 m"]);
+        const fields = c.fields();
+        expect(fields.map(f => f.row.querySelector("label").textContent)).toEqual(["Width", "Height"]);
+        expect(fields.map(f => f.input.value)).toEqual(["192.97", "110.85"]);
+        expect(fields[0].unit.textContent).toBe("m");
+    });
+
+    test("typing a width reshapes it at once, its first corner staying; a bad value is marked and changes nothing", () => {
+        const {map, c} = panel();
+        c.elements.tools.rectangle.click();
+        drag(map, [100, 100], [300, 200]);
+        const first = {...c.draw.points()[0]};
+        const [width, height] = c.fields();
+        width.input.focus();
+        type(width.input, "150,5");
+        expect(c.draw.lengths()[0].value).toBeCloseTo(150.5, 9);
+        expect(c.draw.points()[0]).toEqual(first);
+        expect(om.distance(c.draw.points()[0], c.draw.points()[1])).toBeCloseTo(150.5, 3);
+        expect(texts(map)[0]).toBe("150.50 m");
+        // The box being typed in keeps what was typed
+        expect(width.input.value).toBe("150,5");
+        type(width.input, "abc");
+        expect(width.row.classList.contains("has-error")).toBe(true);
+        expect(c.draw.lengths()[0].value).toBeCloseTo(150.5, 9);
+        width.input.blur();
+        expect(width.input.value).toBe("150.50");
+        expect(width.row.classList.contains("has-error")).toBe(false);
+        height.input.focus();
+        type(height.input, "100");
+        expect(c.draw.lengths()[1].value).toBeCloseTo(100, 9);
+        expect(c.elements.shapeLine.textContent).toBe("Rectangle, 150.50 x 100.00 m, 1.51 ha");
+    });
+
+    test("clicking a length on the map picks its box, and the length is marked while it is typed", () => {
+        const {map, c} = panel();
+        c.elements.tools.rectangle.click();
+        drag(map, [100, 100], [300, 200]);
+        labelsOf(map)[1].fire("click");
+        const height = c.fields()[1];
+        expect(document.activeElement).toBe(height.input);
+        const marked = labelsOf(map).map(m => m.getElement().firstChild.classList.contains("tweakui-ex-picked"));
+        expect(marked).toEqual([false, true, false, true]);
+    });
+
+    test("a polygon has a box per side from its first corner; a circle its diameter and circumference", () => {
+        const {map, c} = panel();
+        c.elements.tools.polygon.click();
+        const t = [1];
+        c.draw.setClock(() => (t[0] += 1000));
+        [[100, 100], [300, 100], [300, 300]].forEach(([x, y]) => tap(map, x, y));
+        c.elements.finishButton.click();
+        expect(c.fields().map(f => f.row.querySelector("label").textContent)).toEqual(["Side 1", "Side 2", "Side 3"]);
+        expect(labelsOf(map)).toHaveLength(3);
+        const side2 = c.fields()[1];
+        side2.input.focus();
+        type(side2.input, "300");
+        expect(c.draw.lengths()[1].value).toBeCloseTo(300, 6);
+
+        c.elements.tools.circle.click();
+        drag(map, [500, 500], [600, 500]);
+        const center = {...c.draw.shape().center};
+        const [diameter, circumference] = c.fields();
+        expect(diameter.row.querySelector("label").textContent).toBe("Diameter");
+        diameter.input.focus();
+        type(diameter.input, "50");
+        expect(c.draw.shape().radius).toBeCloseTo(25, 9);
+        expect(circumference.input.value).toBe((50 * Math.PI).toFixed(2));
+        circumference.input.focus();
+        type(circumference.input, "100");
+        expect(c.draw.shape().radius).toBeCloseTo(100 / (2 * Math.PI), 9);
+        expect(c.draw.shape().center).toEqual(center);
+        expect(texts(map)).toEqual([(100 / Math.PI).toFixed(2) + " m", "100.00 m"]);
+        // No rotate handle for a circle
+        expect(rotatorOf(map)).toBeUndefined();
+    });
+
+    test("the lengths follow the header's Units menu", () => {
+        const {map, c} = panel();
+        c.elements.tools.rectangle.click();
+        drag(map, [100, 100], [300, 200]);
+        window.localStorage.setItem("unit_system", "imperial");
+        document.dispatchEvent(new CustomEvent("onUnitSystemChanged", {detail: "imperial"}));
+        expect(texts(map)[0]).toBe("633.12 ft");
+        expect(c.fields()[0].unit.textContent).toBe("ft");
+        expect(c.fields()[0].input.value).toBe("633.12");
+    });
+
+    test("an unturned rectangle goes to the dialog to be built at exactly its size; a polygon doesn't", () => {
+        const {map, c, open} = panel();
+        c.elements.tools.rectangle.click();
+        drag(map, [100, 100], [300, 200]);
+        c.elements.exportButton.click();
+        const rect = open.mock.calls[0][1].rect;
+        expect(rect.corner[0]).toBeCloseTo(at(100, 100).lng, 12);
+        expect(rect.corner[1]).toBeCloseTo(at(100, 100).lat, 12);
+        expect(rect.width).toBeCloseTo(192.9745, 3);
+        expect(rect.height).toBeCloseTo(-110.8524, 3);
+        c.elements.tools.polygon.click();
+        const t = [1];
+        c.draw.setClock(() => (t[0] += 1000));
+        [[100, 100], [300, 100], [300, 300]].forEach(([x, y]) => tap(map, x, y));
+        c.elements.finishButton.click();
+        c.elements.exportButton.click();
+        expect(open.mock.calls[1][1].rect).toBeNull();
+    });
+});
+
+describe("turning a shape", () => {
+    function rectangle() {
+        const s = setup();
+        s.draw.begin("rectangle");
+        drag(s.map, [100, 100], [300, 200]);
+        return s;
+    }
+    // The rotate handle dragged along an arc about the middle by `degrees` clockwise on screen
+    function sweep(map, draw, degrees) {
+        const handle = rotatorOf(map);
+        const c = map.latLngToContainerPoint(draw.handles()[draw.handles().length - 1].getLatLng());
+        const p = map.latLngToContainerPoint(handle.getLatLng());
+        const r = Math.hypot(p.x - c.x, p.y - c.y), a0 = Math.atan2(p.y - c.y, p.x - c.x);
+        handle.fire("dragstart");
+        for (let step = 1; step <= 6; step++) {
+            const a = a0 + (degrees * Math.PI / 180) * step / 6;
+            handle.at = map.containerPointToLatLng({x: c.x + r * Math.cos(a), y: c.y + r * Math.sin(a)});
+            handle.fire("drag");
+        }
+        handle.fire("dragend");
+    }
+
+    test("the rotate handle sits beside the middle handle and turns a rectangle about its middle, its size kept", () => {
+        const {map, draw} = rectangle();
+        const handle = rotatorOf(map);
+        const middle = draw.handles()[4].getLatLng();
+        const hp = map.latLngToContainerPoint(handle.getLatLng()), mp = map.latLngToContainerPoint(middle);
+        expect(Math.round(hp.x - mp.x)).toBe(30);
+        expect(Math.round(hp.y - mp.y)).toBe(0);
+        const before = draw.lengths().map(l => l.value);
+        sweep(map, draw, 30);
+        expect(draw.shape().angle).toBeCloseTo(-Math.PI / 6, 6);
+        draw.lengths().forEach((l, i) => expect(l.value).toBeCloseTo(before[i], 9));
+        const after = draw.handles()[4].getLatLng();
+        expect(om.distance(after, middle)).toBeLessThan(0.01);
+        // Back beside the middle handle once let go
+        const hp2 = map.latLngToContainerPoint(handle.getLatLng()), mp2 = map.latLngToContainerPoint(after);
+        expect(Math.round(hp2.x - mp2.x)).toBe(30);
+        // Turned, it isn't built square to the grid
+        expect(draw.exactRect()).toBeNull();
+    });
+
+    test("a turned rectangle's corner drag keeps it a rectangle, the opposite corner staying", () => {
+        const {map, draw} = rectangle();
+        sweep(map, draw, 30);
+        const opposite = {...draw.points()[2]};
+        draw.handles()[0].drag(map.containerPointToLatLng({x: 60, y: 90}));
+        const p = draw.points();
+        expect(om.distance(p[2], opposite)).toBeLessThan(1e-6);
+        // Right angles: the diagonals are equal (to the millimetre: the rectangle is square in its flat frame)
+        expect(Math.abs(om.distance(p[0], p[2]) - om.distance(p[1], p[3]))).toBeLessThan(0.001);
+    });
+
+    test("within a degree of a quarter turn it snaps to it, and is built square to the grid again", () => {
+        const {map, draw} = rectangle();
+        sweep(map, draw, 0.6);
+        expect(draw.shape().angle).toBe(0);
+        expect(draw.exactRect()).not.toBeNull();
+        sweep(map, draw, 89.5);
+        expect(draw.shape().angle).toBe(-Math.PI / 2);
+        const rect = draw.exactRect();
+        // A quarter turn clockwise: the width now runs south, the height east
+        expect(rect.width).toBeCloseTo(-110.8524, 3);
+        expect(rect.height).toBeCloseTo(-192.9745, 3);
+    });
+
+    test("a polygon turns about its middle, its sides kept", () => {
+        const {map, draw, tick} = setup();
+        draw.begin("polygon");
+        [[100, 100], [300, 100], [300, 300]].forEach(([x, y]) => { tap(map, x, y); tick(1000); });
+        draw.finishPolygon();
+        const before = draw.lengths().map(l => l.value);
+        sweep(map, draw, 45);
+        // To a few millimetres over 200 m: turned in the flat frame at its middle
+        draw.lengths().forEach((l, i) => expect(Math.abs(l.value - before[i])).toBeLessThan(0.005));
+        expect(om.distance(draw.points()[0], at(100, 100))).toBeGreaterThan(10);
     });
 });

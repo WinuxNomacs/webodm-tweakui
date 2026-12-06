@@ -3,11 +3,7 @@
 ## Phases (current and upcoming)
 
 **Up next**
-- **Advanced Map Export: ground-area editing** (an outside user's request, 2026-12-05; designed with the user
-  2026-12-06) — side lengths on the 2D map's drawn rectangle and polygon, editable in the Export panel, a rotate
-  handle, lengths on the WGS84 ellipsoid, and an unrotated rectangle exported at exactly its typed size; the circle's
-  diameter and circumference too (new.md, 2026-12-06). See
-  "Advanced Map Export: size in metres", The design. Planned.
+- Nothing planned: ask the user.
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -29,6 +25,15 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **Advanced Map Export: ground-area editing** (2026-12-06) — branch `ground-area`: `ortho_export_map.js` (WGS84
+  `frame`/`distance`/`destination`, the rectangle as first corner, w, h and angle in its flat frame, `stretch`,
+  `withLength`, `turned`, `snapped`, `exactRect`, the length labels, the rotate handle, the panel's boxes);
+  `ortho_export.js` (`rect` in the requests, `groundLine`); `export.py` (`_rect`, `_box_area`, the box as the extent
+  from its corner, `ground` in the plan); `main.css`; tests in `__tests__/ortho_export_map.test.js` (lengths against
+  pyproj's geodesics, stretching, typing, labels, turning, units), `__tests__/ortho_export.test.js`, and Django's
+  `test_a_typed_rectangle_*`. Live on 4.1.1 and 3.3.2 with `dev/export-lengths-check.js` (new; in the `live-check`
+  skill) and `dev/export-map-check.js`. Docs `docs/map-2d.md` "Sizing the area by its lengths"; screenshots
+  `ortho-export`, `ortho-export-map`. See "Advanced Map Export: size in metres".
 - **3D picks ignore the point cloud's crop** (2026-12-06) — branch `pointcloud-crop-pick`: `pick3d.js` `cloudPick`
   gives Potree's pick material (`pickState.material`, no crop of its own) the cloud's `cropVertices` for TweakUI's
   pick and its own value back after, and drops a hit still outside the crop (`inside`, shared with `croppedOut`);
@@ -1257,6 +1262,16 @@ ellipsoid lengths. Proposed: the centre (where the drag starts) stays fixed; the
 updates the other, circumference = pi x diameter, near enough at a site's scale); a diameter label across the circle
 and a circumference label on its edge; clicking one focuses its field. Open: in this phase with the rectangle and
 polygon, or right after it.
+
+**Built (2026-12-06).** As designed, with these details settled while building: a polygon's side stretches the
+corners past the side's middle (not only those past its far end), so a hand-drawn outline that is nearly square
+still moves as a block; which part of an L grows depends on where its notch is (past the middle, the notch moves).
+Turning snaps within 1° of a quarter turn, and a rectangle turned by one is still built square to the grid. A
+rectangle at exact size keeps its whole box past the orthophoto's edge (the Background there), and its pixels start
+at its corner (at full size in the task's CRS, so off the orthophoto's own pixels by up to half a pixel). Lengths
+agree with pyproj's WGS84 geodesics to under a micrometre on 100 to 200 m sides (checked 2026-12-06); a turned
+polygon's sides change by about a millimetre over 200 m (turned in the flat frame at its middle). Only a one-task
+export's dialog line shows the ground size, not each task's in a several-task export.
 
 ## Orthophoto Export (asked in chat, 2026-11-30)
 

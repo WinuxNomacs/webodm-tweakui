@@ -61,6 +61,8 @@ XYZ_LIMIT = 100 * 1000 * 1000
 BACKGROUNDS = ("white", "transparent")
 # An area's points at most (a drawn polygon, a circle sent as one)
 MAX_POINTS = 1000
+# The longest side of a rectangle built square to the export's grid, in metres
+MAX_RECT = 100000
 # JPEG's width and height are 16-bit fields (WebODM refuses the same)
 JPEG_LIMIT = 65000
 # A GeoTIFF (CAD) is a classic TIFF (no BigTIFF, which CAD may not read): 4 GB at most, counted uncompressed
@@ -371,6 +373,48 @@ def _polygon(value, what):
     return geom
 
 
+def _rect(value, srs):
+    """An unturned rectangle drawn on the 2D map ({corner: [longitude, latitude], width, height}: how far its
+    opposite corner is east and north of that one, in metres) as a box square to a projected CRS's grid and exactly
+    that size in it: (xmin, ymin, xmax, ymax). Its corner stays where it was drawn"""
+    if not isinstance(value, dict):
+        raise ExportError("The rectangle must be an object")
+    corner, width, height = value.get("corner"), value.get("width"), value.get("height")
+
+    def number(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+    if not (isinstance(corner, list) and len(corner) == 2 and all(number(c) for c in corner)
+            and -180 <= corner[0] <= 180 and -90 <= corner[1] <= 90):
+        raise ExportError("The rectangle's corner must be a longitude and latitude")
+    if not (number(width) and number(height) and 0 < abs(width) <= MAX_RECT and 0 < abs(height) <= MAX_RECT):
+        raise ExportError("The rectangle's width and height must be more than 0 and at most %d m" % MAX_RECT)
+    point = ogr.Geometry(ogr.wkbPoint)
+    point.AddPoint_2D(float(corner[0]), float(corner[1]))
+    point.AssignSpatialReference(_wgs84())
+    if point.TransformTo(srs) != 0:
+        raise ExportError("The rectangle can't be carried into the export's CRS")
+    x, y = point.GetX(), point.GetY()
+    per = _meters_per_unit(srs)
+    x2, y2 = x + width / per, y + height / per
+    return min(x, x2), min(y, y2), max(x, x2), max(y, y2)
+
+
+def _box_area(box, srs):
+    """A box in a CRS as the area polygon in EPSG:4326 (its sides densified, so it stays the box when carried back)"""
+    xmin, ymin, xmax, ymax = box
+    ring = ogr.Geometry(ogr.wkbLinearRing)
+    for x, y in ((xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax), (xmin, ymin)):
+        ring.AddPoint_2D(x, y)
+    poly = ogr.Geometry(ogr.wkbPolygon)
+    poly.AddGeometry(ring)
+    poly.AssignSpatialReference(srs)
+    poly.Segmentize(max(xmax - xmin, ymax - ymin) / 20)
+    if poly.TransformTo(_wgs84()) != 0:
+        raise ExportError("The rectangle can't be carried into longitude and latitude")
+    return poly
+
+
 def _number(data, name, minimum=None):
     value = data.get(name)
     if value is None or value == "":
@@ -576,6 +620,12 @@ def plan(task, data, grid=None):
     # The cut: the area and the task's crop, where both are
     area = data.get("area")
     area_geom = _polygon(area, "area") if area not in (None, "", {}) else None
+    # An unturned rectangle with its size typed: built square to the output's grid, exactly that size (not in a CRS
+    # in degrees, where it is the area as drawn)
+    rect_box = None
+    if area_geom is not None and data.get("rect") not in (None, "", {}) and not dst_srs.IsGeographic():
+        rect_box = _rect(data["rect"], dst_srs)
+        area_geom = _box_area(rect_box, dst_srs)
     crop_json = _crop_json(task.crop)
     crop_geom = None
     if crop_json:
@@ -608,9 +658,15 @@ def plan(task, data, grid=None):
                 raise ExportError("The area can't be carried into EPSG:%s" % epsg)
         xmin, xmax, ymin, ymax = inside.GetEnvelope()
         extent = (max(xmin, whole[0]), max(ymin, whole[1]), min(xmax, whole[2]), min(ymax, whole[3]))
+    if rect_box is not None:
+        # The rectangle whole, past the orthophoto's edge too (the Background there), so the file is its size
+        extent = rect_box
 
     if grid is not None:
         origin = tuple(grid["origin"]) if grid["origin"] else None
+    elif rect_box is not None:
+        # Pixels from the rectangle's corner, so its sides are whole pixels when the resolution divides them
+        origin = (rect_box[0], rect_box[3])
     else:
         origin = (gt[0], gt[3]) if same_crs else None
     te = _snap(extent, res, res_y, origin)
@@ -691,7 +747,9 @@ def plan(task, data, grid=None):
     return {"width": width, "height": height, "resolution": res, "resolution_y": res_y, "units": unit, "crs": crs,
             "full_size": full_size, "estimated_bytes": estimated, "filename": filename, "format": fmt,
             "unchanged": unchanged, "needed": needed, "grid": out_grid, "area": area_geom is not None,
-            "label": label if not full_size else "", "layer": layer, "z_units": z_unit, "job": job}
+            "label": label if not full_size else "", "layer": layer, "z_units": z_unit, "job": job,
+            "ground": [width * res, height * res_y],
+            "area_json": area_geom.ExportToJson() if area_geom is not None else None}
 
 
 # A path in a message: only its file's name is kept (make() has its own copy: it is sent to the worker alone)
@@ -825,8 +883,8 @@ def plan_many(project, tasks, data):
     limit = getattr(django_settings, "WORKERS_MAX_TIME_LIMIT", None)
     if limit:
         deadline = min(deadline, max(int(limit) - 30, 30))
-    # The boundary is the drawn area (each task's file is cut to its own crop too)
-    boundary = _polygon(data["area"], "area").ExportToJson() if first["area"] else None
+    # The boundary is the drawn area, or the rectangle built on the grid (each task's file is cut to its own crop too)
+    boundary = first["area_json"] if first["area"] else None
     job = {"folder": folder, "name": name, "zip": True, "deadline": deadline, "boundary": boundary, "srs": first["job"]["srs"],
            "missed": ["%s: %s" % (m["task"], m["reason"]) for m in missed],
            "parts": [dict(p["job"], folder=None, zip=False, boundary=None) for p in parts]}
@@ -852,7 +910,7 @@ def start_many(p):
 def summary(p):
     """What the dialog shows of a plan (dry_run)"""
     return {k: p[k] for k in ("width", "height", "resolution", "resolution_y", "units", "crs", "full_size", "estimated_bytes",
-                              "filename", "format", "unchanged", "layer", "z_units")}
+                              "filename", "format", "unchanged", "layer", "z_units", "ground")}
 
 
 def start(task, p):

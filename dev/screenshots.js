@@ -313,7 +313,7 @@ const SHOTS = [
             await s.openTask();
             await s.page.click(".expanded-panel .asset-download-buttons .dropdown-toggle");
             await s.page.click('.expanded-panel .tweakui-ortho-export-entry[data-layer="orthophoto"] a');
-            await s.page.waitForSelector(".tweakui-export .tweakui-export-result:has-text('px, about')", {timeout: 15000});
+            await s.page.waitForSelector(".tweakui-export .tweakui-export-result:has-text('before compression')", {timeout: 15000});
             await s.page.waitForTimeout(600);
             return ".tweakui-export .modal-dialog";
         },
@@ -340,7 +340,8 @@ const SHOTS = [
         },
     },
     {
-        // The 2D map's Export control: its panel open above the button, a rectangle drawn with its handles
+        // The 2D map's Export control: its panel open above the button, a rectangle drawn with its handles, its lengths
+        // on its sides and in the panel's boxes
         name: "ortho-export-map", settings: {ortho_export: true},
         async run(s) {
             await s.openMap();

@@ -34,8 +34,9 @@ map (click the orthophoto, then the download button), and the 3D view (the downl
 - **Background**: white or transparent around the orthophoto, for GeoTIFF (CAD), PNG and KMZ (JPEG is always
   white, GeoTIFF (Raw) keeps the orthophoto's own alpha band).
 
-Below the choices, the dialog shows the size in pixels, about how large it is before compression, and the file's
-name (with the resolution in it, such as `TestRGB-orthophoto-4cm.tif`). When an export can't be made, it says why
+Below the choices, the dialog shows the size in pixels and on the ground (in the coordinate system's units), about
+how large it is before compression, and the file's name (with the resolution in it, such as
+`TestRGB-orthophoto-4cm.tif`). When an export can't be made, it says why
 there instead (too large for JPEG, finer than the orthophoto's own resolution, or so large it would leave less than a
 tenth of the server's disk free), and Download waits until it can.
 
@@ -82,7 +83,7 @@ type applies to every layer, but never finer than a layer's own. The dialog show
 (`TestRGB-dsm-20cm.asc`). An area with no elevations in it (only the model's empty edge) says so.
 
 
-![The 2D map with a rectangle drawn on the orthophoto, its handles at the corners and the middle, and the Export panel open above the Export button](../tweakui/public/previews/ortho-export-map.webp)
+![The 2D map with a rectangle drawn on the orthophoto, each side's length on it, its handles at the corners and the middle with the rotate handle beside it, and the Export panel open above the Export button with the Width and Height boxes](../tweakui/public/previews/ortho-export-map.webp)
 
 An **Export** button joins the map's buttons at the bottom right (beside Share). It opens a panel:
 
@@ -94,6 +95,30 @@ An **Export** button joins the map's buttons at the bottom right (beside Share).
 - Once drawn, the panel shows the shape and its area (m² or hectares, or ft² or acres, following the map's unit
   system). Drag a corner (a circle's edge) to reshape it, or the middle to move it. **Export Area** opens the dialog
   for it, cut to the shape. **Clear** removes it, and so does a new shape, closing the panel, or leaving the page.
+
+### Sizing the area by its lengths
+
+Each side of a drawn rectangle or polygon shows its length on the map, and a circle its diameter (on a dashed line
+across it) and circumference, in the map's unit system: metres, or feet (US survey feet in the imperial (US) system),
+to the centimetre or hundredth of a foot. They change with the Units menu.
+
+- The panel has a box for each: **Width** and **Height** for a rectangle, **Side 1**, **Side 2** and so on for a
+  polygon (from its first corner), **Diameter** and **Circumference** for a circle. Click a length on the map to
+  go to its box. Type a length (a decimal comma works too) and the shape follows as you type.
+- The **first corner** (where a rectangle's drag started, a polygon's first click; white, ringed in yellow) stays
+  where it is. A rectangle's far side moves. A polygon's side is stretched: every corner past the side's middle moves
+  along it, so a square outline (an L-shaped building) stays square. A circle keeps its centre.
+- The **rotate handle**, the curved arrow beside the middle square, turns a rectangle or polygon about its middle, to
+  line it up with what is on the map. Within a degree of square to the map it snaps to it. A turned rectangle stays
+  a rectangle when a corner is dragged.
+
+The image itself is always north up. A rectangle that isn't turned is built on WebODM's server square to the
+export's coordinate system, from its first corner, at exactly the lengths typed: 25 x 15 m at 5 cm/px is 500 x 300
+px, with the Background past the orthophoto's edge, so the image can be scaled in CAD by its length. (Square to the
+coordinate system's grid, which in a UTM or State Plane zone is turned from the map's north by a fraction of a
+degree to a few degrees.) A side is whole pixels: at a resolution that doesn't divide it, a little longer. A turned
+shape exports as the north-up box around it, the Background outside the shape. The Export dialog's result line
+shows the image's size on the ground beside its pixels ("500 x 300 px, 25 x 15 m").
 
 A dialog opened from the map starts with the layers the map shows ticked (the Surface Model when you are looking
 at it), painted with the map's colours. It lists the **Tasks** whose orthophoto is on the map: on a project's map, the tasks

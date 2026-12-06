@@ -479,6 +479,28 @@ describe("an area and several tasks (the 2D map's Export control)", () => {
         expect(e.about.textContent).toBe("Rectangle, 1.2 ha. The orthophoto: 4935 x 5198 px at 1 cm/px, WGS 84 / UTM zone 16N (EPSG:32616).");
     });
 
+    test("a rectangle with its size typed goes with the area on every request, and the size on the ground shows", async () => {
+        const rect = {corner: [-89.999, 29.999], width: 150, height: -100};
+        const s = server((method, url, body) => {
+            if (method === "POST" && url === API && body.dry_run) {
+                return reply({width: 3750, height: 2500, resolution: 0.04, units: "m", estimated_bytes: 28125000,
+                    filename: "Field-7-orthophoto-area-4cm.tif", ground: [150, 100.004]});
+            }
+            return routes()(method, url, body);
+        });
+        const c = clock();
+        const dialog = ox.openDialog(document, window, {project: "7", task: "abc"},
+            {fetch: s.fetch, $: null, navigate: jest.fn(), setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, now: c.now},
+            {area: AREA, rect, areaLabel: "Rectangle, 150.00 x 100.00 m, 1.5 ha", tasks: [{id: "abc", name: "", ticked: true}]});
+        await flush();
+        await c.run(ox.DRY_DELAY);
+        const dry = s.calls.filter(x => x.body && x.body.dry_run);
+        expect(dry.length).toBeGreaterThan(0);
+        dry.forEach(x => expect(x.body.rect).toEqual(rect));
+        expect(dialog.elements.result.textContent).toBe("3750 x 2500 px, 150 x 100 m, about 26.8 MB before compression: " +
+            "Field-7-orthophoto-area-4cm.tif");
+    });
+
     test("one task ticked: its own export, with the area, the full size asked of the area first", async () => {
         const {s, c, e} = openMany();
         await flush();

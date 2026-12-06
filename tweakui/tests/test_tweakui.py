@@ -2670,6 +2670,73 @@ class TestOrthophotoExport(ExportTestCase):
         self.assertEqual(p["filename"], "Field-7-orthophoto-area-1m.zip")
         self.assertFalse(p["unchanged"])
 
+    def utm(self, fx, fy):
+        """The orthophoto's point at a fraction of its width and height, in its CRS (UTM 15N)"""
+        return self.gt[0] + fx * 212 * self.gt[1], self.gt[3] + fy * 212 * self.gt[5]
+
+    def test_a_typed_rectangle_is_built_square_to_the_grid_from_its_corner_at_exactly_its_size(self):
+        # Drawn on the map from (0.2, 0.2): 40 m east, 30 m south; the area as drawn is close, not exact
+        rect = {"corner": self.lonlat(0.2, 0.2), "width": 40, "height": -30}
+        area = self.rectangle(0.2, 0.2, 0.6, 0.5)
+        x0, y0 = self.utm(0.2, 0.2)
+        p = self.plan({"area": area, "rect": rect, "resolution": 1})
+        xmin, ymin, xmax, ymax = p["job"]["te"]
+        for got, want in ((xmin, x0), (ymax, y0), (xmax, x0 + 40), (ymin, y0 - 30)):
+            self.assertAlmostEqual(got, want, places=6)
+        self.assertEqual((p["width"], p["height"]), (40, 30))
+        self.assertEqual(p["ground"], [40, 30])
+        full = self.plan({"area": area, "rect": rect})
+        self.assertTrue(full["full_size"])
+        self.assertEqual((full["width"], full["height"]), (round(40 / abs(self.gt[1])), round(30 / abs(self.gt[5]))))
+        # A resolution that doesn't divide it: whole pixels, a little over, and the ground size says so
+        odd = self.dry({"area": area, "rect": rect, "resolution": 0.7})
+        self.assertEqual((odd["width"], odd["height"]), (58, 43))
+        self.assertAlmostEqual(odd["ground"][0], 58 * 0.7)
+
+    def test_a_typed_rectangle_past_the_orthophotos_edge_keeps_its_size(self):
+        rect = {"corner": self.lonlat(0.8, 0.8), "width": 60, "height": -60}
+        p = self.plan({"area": self.rectangle(0.8, 0.8, 1.3, 1.3), "rect": rect, "resolution": 1})
+        self.assertEqual((p["width"], p["height"]), (60, 60))
+        # The file: that many pixels from the corner (the Background past the edge)
+        p, result = self.make({"area": self.rectangle(0.8, 0.8, 1.3, 1.3), "rect": rect, "resolution": 1,
+                               "format": "gtiff-raw"})
+        from osgeo import gdal
+        tif = next(path for name, path in self.unzip(result).items() if name.endswith(".tif"))
+        ds = gdal.Open(tif)
+        self.assertEqual((ds.RasterXSize, ds.RasterYSize), (60, 60))
+        gt = ds.GetGeoTransform()
+        x0, y0 = self.utm(0.8, 0.8)
+        # To a hundredth of a millimetre (GDAL's tools take the extent as text)
+        self.assertAlmostEqual(gt[0], x0, places=5)
+        self.assertAlmostEqual(gt[3], y0, places=5)
+
+    def test_a_typed_rectangle_in_feet_is_its_metres_in_feet_and_in_degrees_is_the_area_as_drawn(self):
+        rect = {"corner": self.lonlat(0.2, 0.2), "width": 40, "height": -30}
+        area = self.rectangle(0.2, 0.2, 0.6, 0.5)
+        feet = self.plan({"area": area, "rect": rect, "epsg": 2287, "resolution": 2})
+        xmin, _ymin, xmax, _ymax = feet["job"]["te"]
+        us_foot = 1200 / 3937
+        # 40 m is 131.23 US ft: whole 2 ft pixels from the corner
+        self.assertAlmostEqual(xmax - xmin, 2 * math.ceil(40 / us_foot / 2), places=6)
+        self.assertAlmostEqual(feet["ground"][1], 2 * math.ceil(30 / us_foot / 2))
+        degrees = self.plan({"area": area, "rect": rect, "epsg": 4326, "resolution": 0.00001})
+        drawn = self.plan({"area": area, "epsg": 4326, "resolution": 0.00001})
+        self.assertEqual(degrees["job"]["te"], drawn["job"]["te"])
+
+    def test_a_typed_rectangle_it_cant_build_is_a_400_with_a_sentence(self):
+        area = self.rectangle(0.2, 0.2, 0.6, 0.5)
+        corner = self.lonlat(0.2, 0.2)
+        for rect, sentence in (
+                ("x", "The rectangle must be an object"),
+                ({"corner": [corner[0]], "width": 40, "height": 30}, "The rectangle's corner must be a longitude and latitude"),
+                ({"corner": [200, 0], "width": 40, "height": 30}, "The rectangle's corner must be a longitude and latitude"),
+                ({"corner": corner, "width": 0, "height": 30}, "The rectangle's width and height must be more than 0"),
+                ({"corner": corner, "width": 40, "height": True}, "The rectangle's width and height must be more than 0"),
+                ({"corner": corner, "width": 200000, "height": 30}, "The rectangle's width and height must be more than 0")):
+            res = self.post({"area": area, "rect": rect, "dry_run": True})
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, rect)
+            self.assertIn(sentence, res.json()["detail"])
+
     def test_another_crs_gives_its_units_and_the_resolution_carried_into_it(self):
         mercator = self.dry({"epsg": 3857, "format": "png"})
         self.assertEqual((mercator["crs"]["epsg"], mercator["units"]), (3857, "m"))
