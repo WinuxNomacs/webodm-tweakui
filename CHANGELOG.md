@@ -10,9 +10,9 @@ Tested on WebODM 4.1.1 too.
 
 ### 3D Map
 
-- **Source Frames** and **Zoom to Pointer** no longer pick a part of the textured model that the task's crop
-  hides: WebODM 4.1.1 streams the textured model and crops it as it is drawn, so those parts were still under the
-  pointer.
+- **Source Frames** and **Zoom to Pointer** no longer pick a part of the textured model or the point cloud that the
+  task's crop hides: WebODM crops them as they are drawn (the textured model from 4.1.1, which streams it), so those
+  parts were still under the pointer. Pointing over the cut-away area now picks what shows beyond it.
 
 ## 1.2.0 (2026-11-30)
 
