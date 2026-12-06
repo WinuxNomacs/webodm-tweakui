@@ -114,14 +114,20 @@ to the centimetre or hundredth of a foot. They change with the Units menu.
   line it up with what is on the map. Within a degree of square to the map it snaps to it. A turned rectangle stays
   a rectangle when a corner is dragged.
 
-The image is north up unless you turn it in the dialog ([Turning the image](#turning-the-image)). A rectangle that
-isn't turned is built on WebODM's server square to the
-export's coordinate system, from its first corner, at exactly the lengths typed: 25 x 15 m at 5 cm/px is 500 x 300
-px, with the Background past the orthophoto's edge, so the image can be scaled in CAD by its length. (Square to the
-coordinate system's grid, which in a UTM or State Plane zone is turned from the map's north by a fraction of a
-degree to a few degrees.) A side is whole pixels: at a resolution that doesn't divide it, a little longer. A turned
-shape exports as the north-up box around it, the Background outside the shape. The Export dialog's result line
-shows the image's size on the ground beside its pixels ("500 x 300 px, 25 x 15 m").
+A rectangle is built on WebODM's server from its first corner at exactly the lengths typed: 25 x 15 m at 5 cm/px is
+500 x 300 px, with the Background past the orthophoto's edge, so the image can be scaled in CAD by its length. A side
+is whole pixels: at a resolution that doesn't divide it, a little longer. The Export dialog's result line shows the
+image's size on the ground beside its pixels ("500 x 300 px, 25 x 15 m").
+
+- A rectangle that isn't turned (or is turned a quarter, 90° or 180°) is square to the export's coordinate system,
+  whose grid in a UTM or State Plane zone is turned from the map's north by a fraction of a degree to a few degrees.
+  The image is north up, or turned by that quarter (sideways, upside down).
+- A **turned rectangle turns the image with it**: its sides are the image's edges, and the side that was on top when
+  you drew it is the image's top (a rectangle turned 100° gives a sideways image). The turn follows the rectangle on
+  the map exactly, so it differs from the angle you turned it on the map by that grid's turn. See [Turning the image](#turning-the-image).
+
+A polygon or circle exports as the north-up box around it, the Background outside the shape, unless you turn it in
+the dialog.
 
 A dialog opened from the map starts with the layers the map shows ticked (the Surface Model when you are looking
 at it), painted with the map's colours. It lists the **Tasks** whose orthophoto is on the map: on a project's map, the tasks
@@ -135,7 +141,7 @@ An area's zip also holds the shape as `boundary.dxf` and `boundary.geojson`, to 
 
 ### Turning the image
 
-![The Export dialog turned 30 degrees: the dial with its needle where north lands, the degrees box, the sentence, the North Arrow ticked and the preview of the turned image](../tweakui/public/previews/ortho-export-turn.webp)
+![The Export dialog for a rectangle turned on the map: the dial following it with its needle where north lands, the degrees box, the sentence ending "Set by the rectangle.", the North Arrow ticked and the preview of the turned image](../tweakui/public/previews/ortho-export-turn.webp)
 
 The **Turn** row turns the exported image so another direction is up, such as a building's wall or a property line,
 as site plans and drawings often are. Everything in the image keeps its place on the ground; only which way is up
@@ -148,6 +154,11 @@ changes.
   words. **North Up** sets it back to 0.
 - The angle is measured from the export's coordinate system's grid north, which in a UTM or State Plane zone is
   turned from true north by a fraction of a degree to a few degrees.
+- **A turned rectangle** sets the turn: the dial starts at it and the sentence ends "Set by the rectangle.", and it
+  follows the rectangle when you choose another coordinate system. Turn it by quarter turns (Shift and an arrow key
+  six times is 90°) and the rectangle is still exactly its size, its width and height swapped at 90°; the dial snaps
+  onto those quarter turns when a drag or a key lands within half a degree of one. At any other angle, North Up too,
+  the rectangle is cut from the box around it, with the Background in its corners, and the sentence says so.
 - **The preview** shows the export as it will come out, turned and cut to the area, a moment after each change (on
   several tasks, the first ticked layer of them all). It isn't shown for an orthophoto without red, green and blue,
   or for a very large layer without WebODM's lower-resolution copies.
@@ -155,7 +166,7 @@ changes.
   top right corner, about 8% of its shorter side, pointing to grid north. It goes in images only (GeoTIFF (CAD),
   JPEG, PNG and the painted layers), never in GeoTIFF (Raw), the elevations or Plant Health's values, which are data.
 
-The turn isn't remembered: each dialog starts north up. The file's name says it is turned
+The turn isn't remembered: each dialog starts north up (or at a turned rectangle's turn). The file's name says it is turned
 (`TestRGB-orthophoto-area-4cm-turned30.zip`), and the dialog's size line too ("turned 30°"). The image covers the
 area turned, whole pixels on a grid turned with it, so two exports of one place at one angle line up; the whole layer
 turned covers its rectangle turned, with the Background in its corners.

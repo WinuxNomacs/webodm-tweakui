@@ -4,7 +4,8 @@
 
 Turns the setting on for the account (and back as it was afterwards), and for each task with an orthophoto (or the
 one given) runs a dry run, the unchanged case and exports in every format, whole and for an area and a circle, in
-another CRS, at full size and 8x, turned (and a KMZ refusing a turn), with the North Arrow, and one cancelled; each runs
+another CRS, at full size and 8x, turned (and a KMZ refusing a turn), a rectangle turned on the map (exactly its size,
+the image turned with it), with the North Arrow, and one cancelled; each runs
 on WebODM's worker, is polled through /api/workers/ and downloaded to OUTDIR. The previews (turned, north up, with
 the North Arrow) are saved to OUTDIR as preview-*.png. Look at the files with dev/export-inspect.py. The `live-check` skill has the steps."""
 import http.cookiejar
@@ -139,6 +140,13 @@ try:
         run(project, task, "png-area-turned-45", {"area": area, "format": "png", "turn": -45})
         run(project, task, "png-turned30-arrow-4x", {"scale": 4, "format": "png", "turn": 30, "north_arrow": True})
         run(project, task, "jpg-area-arrow", {"area": area, "format": "jpg", "north_arrow": True})
+        # A rectangle drawn from the area's middle, 20 x 12 m, turned 25 degrees clockwise on the map: 400 x 240 px
+        rect = {"corner": [w + (e - w) * 0.5, s + (n - s) * 0.5], "width": 20, "height": -12, "angle": 335}
+        print("  turned rectangle:", {k: v for k, v in call("POST", url, {"area": area, "rect": rect, "resolution": 0.05,
+                                                                          "format": "png", "dry_run": True})[1].items()
+                                       if k in ("width", "height", "turn", "rect_turn", "ground", "filename")})
+        run(project, task, "png-rect-turned", {"area": area, "rect": rect, "resolution": 0.05, "format": "png",
+                                               "north_arrow": True})
         print("  north_arrow not a bool:", call("POST", url, {"format": "png", "north_arrow": "yes", "dry_run": True}))
         for name, body in (("north-up", {"format": "png"}), ("turned30-arrow", {"format": "png", "turn": 30, "north_arrow": True}),
                            ("area-turned-45", {"area": area, "format": "png", "turn": -45})):

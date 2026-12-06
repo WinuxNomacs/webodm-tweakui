@@ -763,8 +763,10 @@ describe("turning a shape", () => {
         // Back beside the middle handle once let go
         const hp2 = map.latLngToContainerPoint(handle.getLatLng()), mp2 = map.latLngToContainerPoint(after);
         expect(Math.round(hp2.x - mp2.x)).toBe(30);
-        // Turned, it isn't built square to the grid
-        expect(draw.exactRect()).toBeNull();
+        // Turned, it goes to the server with its angle, its lengths along its own sides
+        const rect = draw.exactRect();
+        expect(rect.angle).toBeCloseTo(330, 6);
+        expect([rect.width, rect.height]).toEqual([draw.shape().w, draw.shape().h]);
     });
 
     test("a turned rectangle's corner drag keeps it a rectangle, the opposite corner staying", () => {
@@ -786,9 +788,10 @@ describe("turning a shape", () => {
         sweep(map, draw, 89.5);
         expect(draw.shape().angle).toBe(-Math.PI / 2);
         const rect = draw.exactRect();
-        // A quarter turn clockwise: the width now runs south, the height east
-        expect(rect.width).toBeCloseTo(-110.8524, 3);
-        expect(rect.height).toBeCloseTo(-192.9745, 3);
+        // A quarter turn clockwise, exactly: its lengths still along its own sides
+        expect(rect.angle).toBe(270);
+        expect(rect.width).toBeCloseTo(192.9745, 3);
+        expect(rect.height).toBeCloseTo(-110.8524, 3);
     });
 
     test("a polygon turns about its middle, its sides kept", () => {

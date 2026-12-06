@@ -194,10 +194,17 @@
         return n >= -180 && n <= 180 ? n + 0 : null;
     }
 
-    // An angle brought into -180 to 180
+    // An angle brought into -180 to 180 (one already there unchanged, to the last digit)
     function wrapTurn(deg) {
+        if (deg > -180 && deg <= 180) return deg + 0;
         var n = ((deg + 180) % 360 + 360) % 360 - 180;
         return n === -180 && deg > 0 ? 180 : n + 0;
+    }
+
+    // Whether two turns are a whole number of quarter turns apart (export.py's _quarters_apart)
+    function quartersApart(a, b) {
+        var d = ((a - b) % 90 + 90) % 90;
+        return Math.min(d, 90 - d) < 0.01;
     }
 
     // The turn in words: where up points and where north lands
@@ -272,7 +279,8 @@
 
     // The Export dialog for a task: builds it and shows it. deps: fetch, jQuery ($, for the modal), navigate(url),
     // setTimeout, clearTimeout, now(). options (the 2D map's Export control): area (a GeoJSON Polygon in EPSG:4326),
-    // rect (an unturned rectangle, built square to the export's grid at exactly its size: {corner, width, height}),
+    // rect (a rectangle drawn on the map, built at exactly its size and the image turned with it: {corner, width,
+    // height, angle}),
     // areaLabel, tasks ([{id, name, ticked, outside}] of ids.project): a Tasks list, and with several ticked one
     // export of them all (one zip, on one pixel grid). Returns its controller (for tests)
     function openDialog(doc, win, ids, deps, options) {
@@ -610,7 +618,9 @@
 
         // Turn: the dial (its N needle where north lands on the image), the box, North Up, the sentence, the preview
         // and the North Arrow
-        var turn = 0, previewUrl = null, previewSeq = 0;
+        // following: the turn is the rectangle's (none sent: the server's answer says what it is) until the user
+        // turns the dial; rectTurn: the rectangle's turn in the CRS's grid, from the last answer
+        var turn = 0, previewUrl = null, previewSeq = 0, following = !!rect, rectTurn = null;
         var turnRow = row(doc, "Turn:");
         var turnLine = el(doc, "div", "tweakui-export-turn");
         // The face a round box in the theme's colours (WebODM's theme-* classes); the frame and needle drawn in
@@ -696,7 +706,7 @@
             dial.classList.toggle("disabled", !!blocked);
             turnBox.disabled = northUp.disabled = !!blocked || !!job;
             if (!fromBox) turnBox.value = String(round(turn, 6));
-            turnText.textContent = blocked || turnSentence(turn);
+            turnText.textContent = blocked || turnSentence(turn) + rectNote();
             turnText.classList.toggle("text-warning", !!blocked);
             arrowBox.checked = !!choices.north_arrow;
             arrowLabel.hidden = !tickedLayers().some(function (id) {
@@ -704,8 +714,29 @@
             });
         }
 
-        function setTurn(value, fromBox) {
-            turn = wrapTurn(value);
+        // What the turn does to a drawn rectangle: set by it, or cutting it from a box
+        function rectNote() {
+            if (!rect || rectTurn === null) return "";
+            if (following) return rectTurn ? " Set by the rectangle." : "";
+            if (quartersApart(turn, rectTurn)) return "";
+            if (!rectTurn) return " The rectangle is cut from the box around it: North Up or quarter turns keep it exactly its size.";
+            return " The rectangle is cut from the box around it: turn by quarter turns from its own " +
+                round(rectTurn, 6) + "\u00b0 to keep it exactly its size.";
+        }
+
+        // A dragged or stepped turn within half a degree of the rectangle's quarter turns: that quarter turn
+        function snapped(value) {
+            if (rectTurn === null) return value;
+            for (var k = -2; k <= 2; k++) {
+                var target = wrapTurn(rectTurn + k * 90);
+                if (Math.abs(wrapTurn(value - target)) < 0.5) return target;
+            }
+            return value;
+        }
+
+        function setTurn(value, fromBox, snap) {
+            following = false;
+            turn = wrapTurn(snap ? snapped(value) : value);
             renderTurn(fromBox);
             dryRun();
         }
@@ -715,7 +746,7 @@
             var box = dial.getBoundingClientRect();
             var dx = e.clientX - (box.left + box.width / 2), dy = e.clientY - (box.top + box.height / 2);
             if (!dx && !dy) return;
-            setTurn(-Math.round(Math.atan2(dx, -dy) * 180 / Math.PI));
+            setTurn(-Math.round(Math.atan2(dx, -dy) * 180 / Math.PI), false, true);
         }
 
         function showPreview(text, url) {
@@ -868,7 +899,9 @@
             if (p.error) return p;
             Object.assign(p.params, layerParams(false));
             p.params.background = choices.background;
-            if (turn && !turnBlocked()) p.params.turn = turn;
+            // Following a rectangle: none (the server takes the rectangle's); otherwise the dial's, 0 too with a
+            // rectangle (north up, not the rectangle's)
+            if (!turnBlocked() && !following && (turn || rect)) p.params.turn = turn;
             if (choices.north_arrow) p.params.north_arrow = true;
             return p;
         }
@@ -893,11 +926,14 @@
                         return;
                     }
                     askPreview(p.params);
+                    rectTurn = typeof r.data.rect_turn === "number" ? r.data.rect_turn : null;
+                    if (following && !turnBlocked() && typeof r.data.turn === "number") turn = r.data.turn;
+                    renderTurn(!following);
                     if (r.data.parts) {
-                        setResult(manyLines(r.data, p.params.turn), false);
+                        setResult(manyLines(r.data, r.data.turn), false);
                         return;
                     }
-                    setResult(r.data.width + " x " + r.data.height + " px" + groundLine(r.data) + turnedLine(p.params.turn) +
+                    setResult(r.data.width + " x " + r.data.height + " px" + groundLine(r.data) + turnedLine(r.data.turn) +
                         ", about " + size(r.data.estimated_bytes) + " before compression: " + r.data.filename +
                         zLine([r.data]), false);
                 }), ui.guard(NAME, function () {
@@ -1230,7 +1266,7 @@
             } else if (keys[e.key] !== undefined) {
                 e.preventDefault();
                 // To whole degrees, then the step
-                setTurn(Math.round(turn) + keys[e.key]);
+                setTurn(Math.round(turn) + keys[e.key], false, true);
             }
         }));
 
@@ -1416,6 +1452,6 @@
 
     return {start: start, SELECTORS: SELECTORS, idsOf: idsOf, addEntries: addEntries, displayUnit: displayUnit,
         sizeParams: sizeParams, round: round, size: size, load: load, save: save, openDialog: openDialog,
-        parseTurn: parseTurn, wrapTurn: wrapTurn, turnSentence: turnSentence,
+        parseTurn: parseTurn, wrapTurn: wrapTurn, turnSentence: turnSentence, quartersApart: quartersApart,
         LABEL: LABEL, ENTRY: ENTRY, STORE: STORE, POLL: POLL, RETRIES: RETRIES, DRY_DELAY: DRY_DELAY};
 });

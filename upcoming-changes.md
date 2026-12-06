@@ -6,8 +6,7 @@
 - **Advanced Map Export: a turned image** (asked in chat, 2026-12-06) — export the image turned so a chosen
   direction is up (north no longer straight up), the objects keeping their true positions; set by a turned rectangle
   on the map or a compass dial in the Export dialog; georeferencing kept, turned; an optional north arrow. Phases 1
-  (the engine) and 2 (the dial, the preview, the north arrow) built; phase 3 (the map's turned rectangle) planned with
-  the user's decisions, ready to build. See "Advanced Map Export: a turned image".
+  (the engine), 2 (the dial, the preview, the north arrow) and 3 (the map's turned rectangle) built. See "Advanced Map Export: a turned image".
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -29,6 +28,16 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **Advanced Map Export: a turned image, phase 3 (the map's turned rectangle)** (2026-12-06) — branch `turned-rect`:
+  `export.py` (`_rect` with the angle: corners and `rect_turn`, `_quarters_apart`, `_ring_area`, `_turned_grid`
+  anchored on a rectangle, `plan`'s turn after the rectangle, `rect_turn` in the dry runs), `ortho_export_map.js`
+  (`exactRect` for every rectangle, with its angle), `ortho_export.js` (the Turn row following the rectangle, the
+  notes, snapping onto its quarter turns, `quartersApart`, `wrapTurn` exact in range), `main.css` (the box 110 px);
+  tests `TestTurnedRectangle` (6) and a several-task test (Django 264 on both stacks), Jest 535; docs
+  (`docs/map-2d.md` the rectangle and "Turning the image"), the `ortho-export-turn` shot from a turned rectangle,
+  README, CHANGELOG; live `dev/export-lengths-check.js` (the dial following, a quarter on, off) and
+  `dev/export-check.py` (a turned rectangle's PNG: 400 x 240 px, the same world file on both stacks). See "Phase 3:
+  the map's turned rectangle".
 - **Advanced Map Export: a turned image, phase 2 (the dial, the preview and the north arrow)** (2026-12-06) — branch
   `turned-dial`: `ortho_export.js` (the Turn row: dial, degrees box, North Up, sentence, North Arrow, preview; greyed
   with the server's reason; `parseTurn`, `wrapTurn`, `turnSentence`), `main.css` (WebODM's `theme-*` classes and
@@ -1390,7 +1399,7 @@ and north arrow in the request, the turn not remembered and the arrow remembered
 Grid, a turned PNG with the north arrow downloaded and looked at; phone width; `dev/export-check.py` gains the north
 arrow and the preview call.
 
-### Phase 3: the map's turned rectangle (planned 2026-12-06)
+### Phase 3: the map's turned rectangle (planned 2026-12-06) — done
 
 A rectangle turned on the 2D map (the Export panel's rotate handle) turns the export: its sides become the image's
 edges and the image is exactly its typed size, as an unturned rectangle is today. Builds on phase 1's turned grid and
@@ -1412,6 +1421,12 @@ is a quarter turn) and exports as the north-up box around it, the Background out
   not: `{corner, width, height, angle}`, angle the rectangle's turn on the map in degrees (counterclockwise, as the
   map's shape keeps it; 0 or absent: square to north, as today). Width and height stay the lengths along its own
   sides from the first corner.
+- **Built so** (2026-12-06): a rectangle square to the map (0° or a quarter turn) stays square to the grid, as an
+  unturned one was (no convergence: today's exports unchanged, and North Up exact for a rectangle turned 90°); only a
+  turned one follows the map with the convergence. The quarter-turn test is within 0.01° (under a pixel over 5,000),
+  as the dial's box shows six significant digits, and an exact rectangle's size comes from its own sides, not their
+  spans on the slightly turned grid. The dial's drag and keys snap onto the rectangle's quarter turns within half a
+  degree (they move in whole degrees). The turn box is 110 px wide (a turn such as -115.497).
 - **The rectangle in the CRS** (`export.py` `_rect`): its corners worked out on the ground from the first corner (a
   local azimuthal equidistant CRS at that corner, so the typed lengths and the angle are true there), carried into
   the output CRS; the width side's grid direction gives the rectangle's turn in the grid (`rect_turn`, clockwise as

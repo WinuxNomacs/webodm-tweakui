@@ -381,14 +381,15 @@
         return Math.abs(angle - k * Math.PI / 2) < rad(SNAP) ? k * Math.PI / 2 + 0 : angle;
     }
 
-    // What the server needs to build a rectangle square to the export's grid, exactly its size: its first corner
-    // ([longitude, latitude]) and how far its opposite corner is east and north, in metres. Null when it is turned
+    // What the server needs to build a rectangle at exactly its size, the image turned with it: its first corner
+    // ([longitude, latitude]), its width and height along its sides from there (metres, east and north before it is
+    // turned) and its angle (degrees counterclockwise, 0 to 360; a quarter turn exactly)
     function exactRect(s) {
         if (!s || s.kind !== "rectangle") return null;
-        var k = Math.round(s.angle / (Math.PI / 2));
-        if (Math.abs(s.angle - k * Math.PI / 2) > 1e-12) return null;
-        var corner = frame(s.ref).latLng({x: s.x, y: s.y}), d = turn({x: s.w, y: s.h}, s.angle);
-        return {corner: [corner.lng, corner.lat], width: d.x, height: d.y};
+        var corner = frame(s.ref).latLng({x: s.x, y: s.y});
+        var angle = ((s.angle * 180 / Math.PI) % 360 + 360) % 360, k = Math.round(angle / 90);
+        if (Math.abs(angle - k * 90) < 1e-9) angle = (k % 4) * 90;
+        return {corner: [corner.lng, corner.lat], width: s.w, height: s.h, angle: angle};
     }
 
     // The labels on the map: [{key, at, value, prefix, above}], a side's at its middle; a circle's, named by a letter:
