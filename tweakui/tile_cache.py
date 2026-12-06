@@ -94,10 +94,10 @@ def put(task_id, tile_key, ext, content):
     if ext not in EXTENSIONS:
         return
     directory = folder(str(task_id))
-    os.makedirs(directory, exist_ok=True)
     path = os.path.join(directory, "{}.{}".format(tile_key, ext))
     temporary = "{}.{}.tmp".format(path, uuid.uuid4().hex)
     try:
+        os.makedirs(directory, exist_ok=True)
         with open(temporary, "wb") as f:
             f.write(content)
         os.replace(temporary, path)
@@ -110,7 +110,11 @@ def put(task_id, tile_key, ext, content):
         return
     if _written is None or _written + len(content) >= PRUNE_EVERY:
         _written = 0
-        prune()
+        try:
+            prune()
+        except OSError as e:
+            # Another process removing a folder meanwhile, or the disk: the tile is served all the same
+            logger.warning("TweakUI Tile Cache: cannot prune: %s", e)
     else:
         _written += len(content)
 

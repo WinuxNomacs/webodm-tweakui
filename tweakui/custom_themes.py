@@ -18,8 +18,9 @@ OWN = "own:"
 PUBLISHED = "published:"
 MAX_THEMES = 50
 MAX_NAME = 60
-COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
-ID = re.compile(r"^[0-9a-f]{1,32}$")
+# \Z, not $: $ also matches before a last newline ("#aabbcc\n")
+COLOR = re.compile(r"^#[0-9a-fA-F]{6}\Z")
+ID = re.compile(r"^[0-9a-f]{1,32}\Z")
 
 
 class InvalidTheme(ValueError):
