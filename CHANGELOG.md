@@ -32,6 +32,25 @@ Tested on WebODM 4.1.1 too.
   task's crop hides: WebODM crops them as they are drawn (the textured model from 4.1.1, which streams it), so those
   parts were still under the pointer. Pointing over the cut-away area now picks what shows beyond it.
 
+### Fixes
+
+- **Advanced Map Export**: a progress check answered with an error (a restarting server) no longer stops the export's
+  progress for good; closing the dialog while an export starts asks first and stops the job; the turn can't change
+  while an export runs; a size line refused (no task or layer ticked) no longer turns back into a size, with
+  Download enabled; a task without red, green and blue bands no longer changes the format remembered for the next.
+  On a phone, the map's Export panel scrolls instead of outgrowing the map, and a second finger doesn't restart a
+  shape being drawn. An export's error no longer shows part of a folder whose name has spaces.
+- **Source Frames**: Open Full Frame shows the photo at its full size (it showed WebODM's thumbnail, at most 1024 px,
+  under a 20x zoom).
+- **Enhanced Task Details** works when WebODM is in another language for a task with default options. On WebODM's
+  Windows app, a run.bat command with a quote or a % sign in an option's value isn't offered to copy, since pasted,
+  Windows' command line would run part of it as commands of its own.
+- **Tile Cache**: a full disk, or a cache folder that can't be written, no longer breaks the map's tiles.
+- **Performance page**: an answer it can't show no longer stops the live figures or leaves Refresh disabled.
+- The settings and Administration pages put a checkbox back to its saved state when saving fails; the theme editor's
+  Save clicked twice makes one theme; the Storage page runs one action at a time; a theme colour with a trailing
+  newline is refused.
+
 ## 1.2.0 (2026-11-30)
 
 Runs on WebODM 3.3.2 and later (tested on 3.3.2, 4.0.0 and 4.1.0, and on WebODM's Windows app). Updating empties
