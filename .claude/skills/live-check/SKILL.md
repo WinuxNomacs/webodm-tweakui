@@ -59,6 +59,9 @@ outside an area, and the zips' world file, `.prj` and boundary files.
 
 ## Advanced Map Export on the 2D map (the Export control)
 
+- `node dev/export-lengths-check.js BASE USER PASSWORD OUTDIR TASK [PROJECT]` checks the shapes' lengths: labels and
+  boxes, a width typed (the first corner staying), a label clicked, the rotate handle, feet, an L's side, a circle,
+  and the dialog's exact size for an unturned rectangle (25 x 15 m: 500 x 300 px at 5 cm/px); dry runs only.
 - `node dev/export-map-check.js BASE USER PASSWORD OUTDIR TASK [PROJECT]` drives it at desktop and phone width (a
   finger through CDP touch events) and prints what it saw; look at OUTDIR's screenshots. On 4.1.1: TestRGB's task
   and project 1 (TestThermal and TestRGB overlap there).

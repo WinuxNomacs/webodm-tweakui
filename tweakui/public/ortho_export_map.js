@@ -19,9 +19,13 @@
     var NAME = "ortho_export";
     var el = ui.el;
 
-    // Leaflet's Earth radius (its CRS.Earth), so areas and circles match what the map measures
-    var R = 6378137;
+    // The WGS84 ellipsoid (semi-major axis, flattening): lengths and areas are measured on it
+    var A = 6378137, FLAT = 1 / 298.257223563, E2 = FLAT * (2 - FLAT);
     var CIRCLE_POINTS = 64;
+    // The longest length that can be typed, in metres
+    var MAX_LENGTH = 100000;
+    // A rotation this near a quarter turn snaps to it, in degrees
+    var SNAP = 1;
     // A press that moves less than this many pixels is a click (a tap); a polygon closes on a click this near its
     // first corner, or a second click this near the last within DOUBLE ms
     var TAP = 6, NEAR = 12, DOUBLE = 400;
@@ -37,26 +41,67 @@
                 "the last corner back, Esc cancels."}
     ];
     var IDLE_HINT = "Draw an area to export, or export the whole map.";
-    var EDIT_HINT = "Drag a corner to reshape it, the middle to move it.";
+    var EDIT_HINT = "Drag a corner to reshape it, the middle to move it, the arrow beside it to turn it. Click a " +
+        "length to type it.";
+    var CIRCLE_HINT = "Drag the edge to resize it, the middle to move it. Click a length to type it.";
+    // How far right of the middle handle the rotate handle sits, in pixels
+    var ROTATE_OFFSET = 30;
+    // The rotate handle: a curved double arrow
+    var ROTATE_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 15a7 7 0 0 1 ' +
+        '14 0" fill="none" stroke="currentColor" stroke-width="3"/><path d="M1 12.5h8l-4 6.5zM15 12.5h8l-4 6.5z" ' +
+        'fill="currentColor"/></svg>';
 
     // Geometry, on Leaflet's sphere
 
     function rad(d) { return d * Math.PI / 180; }
-    function deg(r) { return r * 180 / Math.PI; }
 
-    function distance(a, b) {
-        var dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
-        var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-            Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-        return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+    // The ellipsoid's radii of curvature at a latitude: along the meridian (m) and across it (n)
+    function radii(lat) {
+        var sin = Math.sin(rad(lat)), w = 1 - E2 * sin * sin;
+        return {m: A * (1 - E2) / Math.pow(w, 1.5), n: A / Math.sqrt(w)};
     }
 
-    // The point `meters` from `from` towards `bearing` (degrees from north)
+    // A flat frame at `at`, in metres east (x) and north (y), true to the ellipsoid at that point: a shape's lengths
+    // and turns are worked out in one, at a site's scale
+    function frame(at) {
+        var r = radii(at.lat), kx = rad(1) * r.n * Math.cos(rad(at.lat)), ky = rad(1) * r.m;
+        return {
+            xy: function (p) { return {x: (p.lng - at.lng) * kx, y: (p.lat - at.lat) * ky}; },
+            latLng: function (q) { return {lat: at.lat + q.y / ky, lng: at.lng + q.x / kx}; }
+        };
+    }
+
+    // The distance between two points on the ellipsoid, in metres: in the flat frame at their middle, within a
+    // millimetre over a few kilometres
+    function distance(a, b) {
+        var f = frame({lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2});
+        var p = f.xy(a), q = f.xy(b);
+        return Math.sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y));
+    }
+
+    // The point `meters` from `from` towards `bearing` (degrees from north), corrected until distance() agrees
     function destination(from, meters, bearing) {
-        var d = meters / R, t = rad(bearing), p1 = rad(from.lat), l1 = rad(from.lng);
-        var p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(t));
-        var l2 = l1 + Math.atan2(Math.sin(t) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
-        return {lat: deg(p2), lng: deg(l2)};
+        var f = frame(from), t = rad(bearing), d = meters, to = from;
+        for (var i = 0; i < 3; i++) {
+            to = f.latLng({x: d * Math.sin(t), y: d * Math.cos(t)});
+            var got = distance(from, to);
+            if (!got || Math.abs(got - meters) < 1e-7) break;
+            d *= meters / got;
+        }
+        return to;
+    }
+
+    // A point turned by `angle` (radians, counterclockwise) about the frame's origin
+    function turn(q, angle) {
+        var c = Math.cos(angle), sn = Math.sin(angle);
+        // A quarter turn's sine and cosine exactly, so a rectangle turned by one stays square to the grid
+        var k = Math.round(angle / (Math.PI / 2));
+        if (Math.abs(angle - k * Math.PI / 2) < 1e-12) {
+            k = ((k % 4) + 4) % 4;
+            c = [1, 0, -1, 0][k];
+            sn = [0, 1, 0, -1][k];
+        }
+        return {x: q.x * c - q.y * sn, y: q.x * sn + q.y * c};
     }
 
     // A circle as the polygon the engine takes: CIRCLE_POINTS points around the centre
@@ -67,15 +112,89 @@
         return points;
     }
 
-    // A ring's area on the sphere, in m² (as Leaflet.draw's geodesicArea)
+    // A ring's area on the ellipsoid, in m² (in the flat frame at its middle)
     function geodesicArea(points) {
-        var area = 0, n = points.length;
+        var n = points.length;
         if (n < 3) return 0;
+        var f = frame(middleOf(points)), area = 0;
+        var q = points.map(f.xy);
         for (var i = 0; i < n; i++) {
-            var p1 = points[i], p2 = points[(i + 1) % n];
-            area += rad(p2.lng - p1.lng) * (2 + Math.sin(rad(p1.lat)) + Math.sin(rad(p2.lat)));
+            var a = q[i], b = q[(i + 1) % n];
+            area += a.x * b.y - b.x * a.y;
         }
-        return Math.abs(area * R * R / 2);
+        return Math.abs(area / 2);
+    }
+
+    // The middle of points' bounding box
+    function middleOf(points) {
+        var b = boxOf(points);
+        return {lat: (b.s + b.n) / 2, lng: (b.w + b.e) / 2};
+    }
+
+    // A rectangle: its first corner (x, y), width w and height h (signed: east and north before turning) and angle
+    // (radians, counterclockwise), in the flat frame at ref. Its corners in that frame, first corner first
+    function rectXY(s) {
+        return [[0, 0], [s.w, 0], [s.w, s.h], [0, s.h]].map(function (c) {
+            var t = turn({x: c[0], y: c[1]}, s.angle);
+            return {x: s.x + t.x, y: s.y + t.y};
+        });
+    }
+
+    // A rectangle from the corner a drag starts at to the one it ends at
+    function rectangle(a, b) {
+        var q = frame(a).xy(b);
+        return {kind: "rectangle", ref: {lat: a.lat, lng: a.lng}, x: 0, y: 0, w: q.x, h: q.y, angle: 0};
+    }
+
+    // A polygon's side `k` (from corner k to the next) set to `meters` by stretching: every corner past the side's
+    // middle, along it, moves by the change, so a square outline stays square. The first corner stays: when it is
+    // past the middle, the corners before the middle move the other way instead
+    function stretch(points, k, meters) {
+        var n = points.length, f = frame(points[0]), q = points.map(f.xy);
+        for (var iter = 0; iter < 3; iter++) {
+            var a = q[k], b = q[(k + 1) % n];
+            var change = meters - distance(f.latLng(a), f.latLng(b));
+            if (Math.abs(change) < 1e-7) break;
+            var len = Math.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
+            if (!len) break;
+            var u = {x: (b.x - a.x) / len, y: (b.y - a.y) / len};
+            var far = [], near = [];
+            q.forEach(function (p, j) {
+                ((p.x - a.x) * u.x + (p.y - a.y) * u.y > len / 2 ? far : near).push(j);
+            });
+            var moving = far, sign = 1;
+            if (far.indexOf(0) !== -1) {
+                moving = near;
+                sign = -1;
+            }
+            moving.forEach(function (j) { q[j] = {x: q[j].x + sign * change * u.x, y: q[j].y + sign * change * u.y}; });
+        }
+        return q.map(function (p, j) { return j === 0 ? points[0] : f.latLng(p); });
+    }
+
+    // Lengths in WebODM's unit system (Units.js): metres, feet, US survey feet
+    var LENGTH_UNITS = {metric: {abbr: "m", meters: 1}, imperial: {abbr: "ft", meters: 0.3048},
+        imperialUS: {abbr: "ft (US)", meters: 1200 / 3937}};
+
+    function lengthUnit(system) {
+        return LENGTH_UNITS[system] || LENGTH_UNITS.metric;
+    }
+
+    function lengthValue(meters, system) {
+        return (meters / lengthUnit(system).meters).toFixed(2);
+    }
+
+    function formatLength(meters, system) {
+        return lengthValue(meters, system) + " " + lengthUnit(system).abbr;
+    }
+
+    // A typed length (a comma for the decimal point too) in metres, or null when it isn't one
+    function parseLength(text, system) {
+        var t = String(text || "").trim();
+        if (t.indexOf(",") !== -1 && t.indexOf(".") === -1) t = t.replace(",", ".");
+        if (!/^\d*\.?\d+$|^\d+\.$/.test(t)) return null;
+        var meters = parseFloat(t) * lengthUnit(system).meters;
+        return meters > 0 && meters <= MAX_LENGTH ? meters : null;
     }
 
     function round3(n) { return String(parseFloat(n.toPrecision(3))); }
@@ -205,21 +324,104 @@
     // Drawing
 
     // Draws one shape on the map and edits it. onChange() after every change. Returns its controller
-    function drawer(L, map, win, onChange) {
+    // The shape's lengths, the panel's fields: [{key, name, value (metres)}]. A rectangle's Width and Height, a
+    // circle's Diameter and Circumference, a polygon's sides from its first corner
+    function lengthsOf(s) {
+        if (!s) return [];
+        if (s.kind === "rectangle") {
+            return [{key: "width", name: "Width", value: Math.abs(s.w)}, {key: "height", name: "Height", value: Math.abs(s.h)}];
+        }
+        if (s.kind === "circle") {
+            return [{key: "diameter", name: "Diameter", value: 2 * s.radius},
+                {key: "circumference", name: "Circumference", value: 2 * Math.PI * s.radius}];
+        }
+        var pts = s.points;
+        return pts.map(function (p, i) {
+            return {key: "side" + i, name: "Side " + (i + 1), value: distance(p, pts[(i + 1) % pts.length])};
+        });
+    }
+
+    // The shape with one of its lengths set (metres): the first corner (a circle's centre) stays
+    function withLength(s, key, meters) {
+        var t = JSON.parse(JSON.stringify(s));
+        if (s.kind === "rectangle") {
+            if (key === "width") t.w = (s.w < 0 ? -1 : 1) * meters;
+            else if (key === "height") t.h = (s.h < 0 ? -1 : 1) * meters;
+        } else if (s.kind === "circle") {
+            if (key === "diameter") t.radius = meters / 2;
+            else if (key === "circumference") t.radius = meters / (2 * Math.PI);
+        } else {
+            var k = parseInt(String(key).replace("side", ""), 10);
+            if (k >= 0 && k < s.points.length) t.points = stretch(s.points, k, meters);
+        }
+        return t;
+    }
+
+    // The shape turned by `angle` (radians, counterclockwise) about the middle of its corners; a circle doesn't turn
+    function turned(s, angle) {
+        var t = JSON.parse(JSON.stringify(s));
+        if (s.kind === "rectangle") {
+            var f = frame(s.ref), c = f.xy(middleOf(rectXY(s).map(f.latLng)));
+            var o = turn({x: s.x - c.x, y: s.y - c.y}, angle);
+            t.x = c.x + o.x;
+            t.y = c.y + o.y;
+            t.angle = s.angle + angle;
+        } else if (s.kind === "polygon") {
+            var g = frame(middleOf(s.points));
+            t.points = s.points.map(function (p) { return g.latLng(turn(g.xy(p), angle)); });
+        }
+        return t;
+    }
+
+    // An angle snapped to a quarter turn when within SNAP degrees of one
+    function snapped(angle) {
+        var k = Math.round(angle / (Math.PI / 2));
+        // + 0: no -0 for a turn back to none
+        return Math.abs(angle - k * Math.PI / 2) < rad(SNAP) ? k * Math.PI / 2 + 0 : angle;
+    }
+
+    // What the server needs to build a rectangle square to the export's grid, exactly its size: its first corner
+    // ([longitude, latitude]) and how far its opposite corner is east and north, in metres. Null when it is turned
+    function exactRect(s) {
+        if (!s || s.kind !== "rectangle") return null;
+        var k = Math.round(s.angle / (Math.PI / 2));
+        if (Math.abs(s.angle - k * Math.PI / 2) > 1e-12) return null;
+        var corner = frame(s.ref).latLng({x: s.x, y: s.y}), d = turn({x: s.w, y: s.h}, s.angle);
+        return {corner: [corner.lng, corner.lat], width: d.x, height: d.y};
+    }
+
+    // The labels on the map: [{key, at, value}], a side's at its middle; a circle's diameter on the left half of a
+    // line across it, its circumference at its top
+    function labelsOf(s, pts) {
+        if (!s) return [];
+        if (s.kind === "circle") {
+            var d = lengthsOf(s);
+            return [{key: "diameter", at: destination(s.center, s.radius / 2, 270), value: d[0].value},
+                {key: "circumference", at: destination(s.center, s.radius, 0), value: d[1].value}];
+        }
+        var lengths = lengthsOf(s);
+        return pts.map(function (p, i) {
+            var q = pts[(i + 1) % pts.length];
+            var key = s.kind === "rectangle" ? (i % 2 ? "height" : "width") : "side" + i;
+            var value = s.kind === "rectangle" ? lengths[i % 2].value : lengths[i].value;
+            return {key: key, at: {lat: (p.lat + q.lat) / 2, lng: (p.lng + q.lng) / 2}, value: value};
+        });
+    }
+
+    function drawer(L, map, win, onChange, onPick) {
         var doc = win.document;
         var box = map.getContainer();
         var now = function () { return Date.now(); };
         var kind = null;      // the kind being drawn
-        var shape = null;     // the finished shape: {kind, a, b} (rectangle), {kind, center, radius}, {kind, points}
+        var shape = null;     // the finished shape: a rectangle (rectangle()), {kind, center, radius}, {kind, points}
         var draft = null;     // while drawing: {start} (rectangle, circle), {points} (polygon)
         var press = null, lastTap = null, cursor = null, swallowUntil = 0;
         var paths = null, handles = [], saved = null;
+        var labels = [], diameter = null, rotator = null, picked = null;
 
         function pointsOf(s) {
             if (!s) return [];
-            if (s.kind === "rectangle") {
-                return [s.a, {lat: s.a.lat, lng: s.b.lng}, s.b, {lat: s.b.lat, lng: s.a.lng}];
-            }
+            if (s.kind === "rectangle") return rectXY(s).map(frame(s.ref).latLng);
             if (s.kind === "circle") return circlePoints(s.center, s.radius);
             return s.points;
         }
@@ -258,8 +460,7 @@
                 return {corners: corners, middle: s.center};
             }
             corners = pointsOf(s);
-            var b = boxOf(corners);
-            return {corners: corners, middle: {lat: (b.s + b.n) / 2, lng: (b.w + b.e) / 2}};
+            return {corners: corners, middle: middleOf(corners)};
         }
 
         function marker(at, className, onDrag) {
@@ -278,24 +479,124 @@
             if (!shape) return;
             var hp = handlePoints(shape), start = null;
             hp.corners.forEach(function (p, i) {
-                handles.push(marker(p, "tweakui-ex-corner", function (to) { dragCorner(i, to); }));
+                handles.push(marker(p, "tweakui-ex-corner" + (i === 0 && shape.kind !== "circle" ? " tweakui-ex-first" : ""),
+                    function (to) { dragCorner(i, to); }));
             });
             var middle = marker(hp.middle, "tweakui-ex-middle", function (to) { dragMiddle(start, to); });
             middle.on("dragstart", function () { start = {shape: copy(shape), at: hp.middle}; });
             handles.push(middle);
+            if (shape.kind !== "circle") addRotator();
+            paintLabels();
         }
 
         function removeHandles() {
             handles.forEach(function (m) { map.removeLayer(m); });
             handles = [];
+            if (rotator) map.removeLayer(rotator);
+            rotator = null;
+            unpaintLabels();
         }
 
-        // Puts every handle but the one dragged where the shape now has it
+        // Puts every handle but the one dragged where the shape now has it, and the labels
         function placeHandles(skip) {
             var hp = handlePoints(shape), all = hp.corners.concat([hp.middle]);
             handles.forEach(function (m, i) {
                 if (m !== skip && all[i]) m.setLatLng(all[i]);
             });
+            if (rotator && rotator !== skip) rotator.setLatLng(rotatorAt());
+            paintLabels();
+        }
+
+        // The rotate handle, ROTATE_OFFSET pixels right of the middle handle (again after a zoom); dragging it turns
+        // the shape about its middle by the angle the pointer sweeps
+        function rotatorAt() {
+            var c = map.latLngToContainerPoint(handlePoints(shape).middle);
+            return map.containerPointToLatLng({x: c.x + ROTATE_OFFSET, y: c.y});
+        }
+
+        function addRotator() {
+            var start = null;
+            rotator = L.marker(rotatorAt(), {draggable: true, keyboard: false, title: "Turn",
+                icon: L.divIcon({className: "tweakui-ex-handle tweakui-ex-rotate", iconSize: [26, 26], html: ROTATE_ICON})})
+                .addTo(map);
+            rotator.on("dragstart", ui.guard(NAME, function () {
+                var c = map.latLngToContainerPoint(handlePoints(shape).middle);
+                var p = map.latLngToContainerPoint(rotator.getLatLng());
+                start = {shape: copy(shape), c: c, angle: Math.atan2(p.y - c.y, p.x - c.x)};
+            }));
+            rotator.on("drag", ui.guard(NAME, function () {
+                if (!start) return;
+                var p = map.latLngToContainerPoint(rotator.getLatLng());
+                // The screen's y is down: a clockwise sweep on screen is a clockwise turn, negative in the frame
+                var swept = Math.atan2(p.y - start.c.y, p.x - start.c.x) - start.angle;
+                var next = turned(start.shape, -swept);
+                if (next.kind === "rectangle") {
+                    var target = snapped(start.shape.angle - swept);
+                    next = turned(start.shape, target - start.shape.angle);
+                    next.angle = target;
+                }
+                shape = next;
+                paint(pointsOf(shape), true);
+                placeHandles(rotator);
+                onChange();
+            }));
+            rotator.on("dragend", ui.guard(NAME, function () {
+                start = null;
+                swallowUntil = now() + SWALLOW;
+                rotator.setLatLng(rotatorAt());
+                onChange();
+            }));
+        }
+
+        if (map.on) {
+            map.on("zoomend", ui.guard(NAME, function () {
+                if (rotator && shape) rotator.setLatLng(rotatorAt());
+            }));
+        }
+
+        // The lengths on the map, in WebODM's unit system; clicking one picks its field (onPick(key)). A circle's
+        // diameter is shown on a line across it
+        function paintLabels() {
+            var system = unitSystem(win), wanted = labelsOf(shape, pointsOf(shape));
+            if (labels.length !== wanted.length) {
+                unpaintLabels();
+                wanted.forEach(function (w) {
+                    var m = L.marker(w.at, {keyboard: false, interactive: true,
+                        icon: L.divIcon({className: "tweakui-ex-length", iconSize: [0, 0], html: "<span></span>"})}).addTo(map);
+                    m.on("click", ui.guard(NAME, function () {
+                        swallowUntil = now() + SWALLOW;
+                        if (onPick) onPick(m.key);
+                    }));
+                    labels.push(m);
+                });
+            }
+            wanted.forEach(function (w, i) {
+                var m = labels[i];
+                m.key = w.key;
+                m.setLatLng(w.at);
+                var el = m.getElement && m.getElement();
+                var span = el && el.firstChild;
+                m.text = formatLength(w.value, system);
+                if (span) {
+                    span.textContent = m.text;
+                    span.classList.toggle("tweakui-ex-picked", w.key === picked);
+                }
+            });
+            if (shape && shape.kind === "circle") {
+                var across = [destination(shape.center, shape.radius, 270), destination(shape.center, shape.radius, 90)];
+                if (!diameter) diameter = L.polyline(across, {className: "tweakui-ex-diameter", interactive: false}).addTo(map);
+                else diameter.setLatLngs(across);
+            } else if (diameter) {
+                map.removeLayer(diameter);
+                diameter = null;
+            }
+        }
+
+        function unpaintLabels() {
+            labels.forEach(function (m) { map.removeLayer(m); });
+            labels = [];
+            if (diameter) map.removeLayer(diameter);
+            diameter = null;
         }
 
         function copy(s) {
@@ -304,17 +605,17 @@
 
         function dragCorner(i, to) {
             if (shape.kind === "rectangle") {
-                // Corners a, (a.lat, b.lng), b, (b.lat, a.lng): the dragged one moves, the opposite stays, and each
+                // In the rectangle's own turned frame: the dragged corner moves, the opposite one stays, and each
                 // keeps its number (the handles are in that order)
-                if (i === 0) shape.a = {lat: to.lat, lng: to.lng};
-                else if (i === 2) shape.b = {lat: to.lat, lng: to.lng};
-                else if (i === 1) {
-                    shape.a = {lat: to.lat, lng: shape.a.lng};
-                    shape.b = {lat: shape.b.lat, lng: to.lng};
-                } else {
-                    shape.a = {lat: shape.a.lat, lng: to.lng};
-                    shape.b = {lat: to.lat, lng: shape.b.lng};
-                }
+                var f = frame(shape.ref), q = f.xy(to), back = turn({x: q.x - shape.x, y: q.y - shape.y}, -shape.angle);
+                var x0 = 0, y0 = 0, x1 = shape.w, y1 = shape.h;
+                if (i === 0 || i === 3) x0 = back.x; else x1 = back.x;
+                if (i === 0 || i === 1) y0 = back.y; else y1 = back.y;
+                var o = turn({x: x0, y: y0}, shape.angle);
+                shape.x += o.x;
+                shape.y += o.y;
+                shape.w = x1 - x0;
+                shape.h = y1 - y0;
             } else if (shape.kind === "circle") {
                 shape.radius = Math.max(distance(shape.center, to), 0.01);
             } else {
@@ -331,8 +632,7 @@
             var move = function (p) { return {lat: p.lat + dLat, lng: p.lng + dLng}; };
             var s = start.shape;
             if (s.kind === "rectangle") {
-                shape.a = move(s.a);
-                shape.b = move(s.b);
+                shape.ref = move(s.ref);
             } else if (s.kind === "circle") {
                 shape.center = move(s.center);
             } else {
@@ -341,6 +641,21 @@
             paint(pointsOf(shape), true);
             placeHandles(handles[handles.length - 1]);
             onChange();
+        }
+
+        // A length typed in the panel (metres), shown at once
+        function setLength(key, meters) {
+            if (!shape) return;
+            shape = withLength(shape, key, meters);
+            paint(pointsOf(shape), true);
+            placeHandles(null);
+            onChange();
+        }
+
+        // The field being edited: its labels on the map are marked
+        function pick(key) {
+            picked = key || null;
+            if (shape) paintLabels();
         }
 
         // The map while drawing: no panning on a drag, no double-click zoom, no pinch (a finger draws)
@@ -410,7 +725,7 @@
                 return;
             }
             if (!press || !draft) return;
-            var s = kind === "rectangle" ? {kind: kind, a: draft.start, b: at} :
+            var s = kind === "rectangle" ? rectangle(draft.start, at) :
                 {kind: kind, center: draft.start, radius: distance(draft.start, at)};
             paint(pointsOf(s), true);
         }
@@ -422,7 +737,7 @@
             swallowUntil = now() + SWALLOW;
             var at = latLngOf(e), moved = apart(p.at, pointOf(e)) >= TAP;
             if (kind === "rectangle") {
-                if (moved) finish({kind: kind, a: p.latlng, b: at});
+                if (moved) finish(rectangle(p.latlng, at));
                 else paint([], true);
                 return;
             }
@@ -544,7 +859,12 @@
 
         return {
             begin: begin, cancel: cancel, clear: function () { clear(false); }, finishPolygon: finishPolygon, undo: undo,
-            takesClick: takesClick,
+            takesClick: takesClick, setLength: setLength, pick: pick,
+            lengths: function () { return lengthsOf(shape); },
+            exactRect: function () { return exactRect(shape); },
+            refresh: function () { if (shape) paintLabels(); },
+            labels: function () { return labels; },
+            rotator: function () { return rotator; },
             kind: function () { return kind; },
             shape: function () { return shape; },
             points: function () { return pointsOf(shape); },
@@ -626,6 +946,11 @@
         var shapeLine = el(doc, "p", "tweakui-ex-shape");
         shapeLine.hidden = true;
         body.appendChild(shapeLine);
+        // The shape's lengths, typed in WebODM's unit system; the shape follows each keystroke
+        var lengthBox = el(doc, "div", "tweakui-ex-lengths");
+        lengthBox.hidden = true;
+        body.appendChild(lengthBox);
+        var fields = [];
         var actions = el(doc, "div", "tweakui-ex-actions");
         var finishButton = button(doc, "btn-default btn-sm", "Finish", "fa fa-check");
         var clearButton = button(doc, "btn-default btn-sm", "Clear", "fa fa-times");
@@ -643,7 +968,7 @@
         host.appendChild(panel);
 
         var onToggle = function () {};
-        var draw = drawer(L, map, win, render);
+        var draw = drawer(L, map, win, render, function (key) { focusField(key); });
 
         function kindOf(id) {
             return KINDS.filter(function (k) { return k.id === id; })[0];
@@ -661,15 +986,84 @@
                     hint.textContent += " " + draw.corners() + (draw.corners() === 1 ? " corner." : " corners.");
                 }
             } else {
-                hint.textContent = shape ? EDIT_HINT : IDLE_HINT;
+                hint.textContent = shape ? (shape.kind === "circle" ? CIRCLE_HINT : EDIT_HINT) : IDLE_HINT;
             }
             shapeLine.hidden = !shape;
-            if (shape) shapeLine.textContent = kindOf(shape.kind).label + ", " + formatArea(geodesicArea(draw.points()), unitSystem(win));
+            if (shape) shapeLine.textContent = shapeLabel(shape);
+            renderFields();
             finishButton.hidden = drawing !== "polygon";
             finishButton.disabled = draw.corners() < 3;
             clearButton.hidden = !shape;
             exportButton.hidden = !shape;
             actions.hidden = finishButton.hidden && clearButton.hidden;
+        }
+
+        // "Rectangle, 150.00 x 100.00 m, 1.5 ha", "Polygon, 0.8 ha": the panel's line and the dialog's
+        function shapeLabel(shape) {
+            var system = unitSystem(win), text = kindOf(shape.kind).label + ", ";
+            if (shape.kind === "rectangle") {
+                var l = draw.lengths(), u = lengthUnit(system);
+                text += lengthValue(l[0].value, system) + " x " + lengthValue(l[1].value, system) + " " + u.abbr + ", ";
+            } else if (shape.kind === "circle") {
+                text += formatLength(draw.lengths()[0].value, system) + " across, ";
+            }
+            return text + formatArea(geodesicArea(draw.points()), system);
+        }
+
+        // A row per length: its name, a box and the unit. Rebuilt when the shape's lengths change in number or
+        // kind; otherwise every box but the one being typed in shows the shape's length
+        function renderFields() {
+            var lengths = draw.kind() ? [] : draw.lengths(), system = unitSystem(win);
+            var keys = lengths.map(function (l) { return l.key; }).join();
+            if (keys !== fields.map(function (f) { return f.key; }).join()) {
+                lengthBox.textContent = "";
+                fields = lengths.map(function (l) {
+                    var row = el(doc, "div", "tweakui-ex-length-row");
+                    var id = "tweakui-ex-length-" + l.key;
+                    var label = el(doc, "label", null, l.name);
+                    label.setAttribute("for", id);
+                    var input = el(doc, "input", "form-control input-sm");
+                    input.type = "text";
+                    input.id = id;
+                    input.setAttribute("inputmode", "decimal");
+                    input.setAttribute("autocomplete", "off");
+                    var unit = el(doc, "span", "tweakui-ex-unit");
+                    row.appendChild(label);
+                    row.appendChild(input);
+                    row.appendChild(unit);
+                    lengthBox.appendChild(row);
+                    var field = {key: l.key, row: row, input: input, unit: unit};
+                    input.addEventListener("input", ui.guard(NAME, function () {
+                        var meters = parseLength(input.value, unitSystem(win));
+                        row.classList.toggle("has-error", meters === null);
+                        if (meters !== null) draw.setLength(field.key, meters);
+                    }));
+                    input.addEventListener("focus", ui.guard(NAME, function () { draw.pick(field.key); }));
+                    input.addEventListener("blur", ui.guard(NAME, function () {
+                        draw.pick(null);
+                        row.classList.remove("has-error");
+                        render();
+                    }));
+                    input.addEventListener("keydown", ui.guard(NAME, function (e) {
+                        if (e.key === "Enter") input.blur();
+                    }));
+                    return field;
+                });
+            }
+            lengths.forEach(function (l, i) {
+                var f = fields[i];
+                f.unit.textContent = lengthUnit(system).abbr;
+                if (doc.activeElement !== f.input) f.input.value = lengthValue(l.value, system);
+            });
+            lengthBox.hidden = !fields.length;
+        }
+
+        // A label clicked on the map: its box, ready to type over
+        function focusField(key) {
+            var f = fields.filter(function (x) { return x.key === key; })[0];
+            if (!f) return;
+            f.input.focus();
+            f.input.select();
         }
 
         function say(text) {
@@ -678,7 +1072,7 @@
         }
 
         // Opens the dialog for the area (null: the whole map)
-        function exportFor(points, label) {
+        function exportFor(points, label, rect) {
             var center = map.getCenter();
             var tasks = dialogTasks(mapTasks(map), points, {lat: center.lat, lng: center.lng});
             var top = tasks.filter(function (t) { return t.ticked; })[0];
@@ -689,8 +1083,8 @@
             say("");
             // The layers the top task shows, in the map's colours
             open({project: top.project, task: top.id},
-                {area: points ? toGeoJSON(points) : null, areaLabel: label || "", tasks: tasks, layers: top.types,
-                    paints: top.paints});
+                {area: points ? toGeoJSON(points) : null, rect: rect || null, areaLabel: label || "", tasks: tasks,
+                    layers: top.types, paints: top.paints});
         }
 
         function show(on) {
@@ -704,6 +1098,11 @@
             render();
         }
 
+        // The header's Units menu, or the map's: the lengths and the area in the new unit
+        doc.addEventListener("onUnitSystemChanged", ui.guard(NAME, function () {
+            draw.refresh();
+            render();
+        }));
         closeX.addEventListener("click", ui.guard(NAME, function () { show(false); }));
         whole.addEventListener("click", ui.guard(NAME, function () {
             draw.cancel();
@@ -719,7 +1118,7 @@
         finishButton.addEventListener("click", ui.guard(NAME, function () { draw.finishPolygon(); }));
         clearButton.addEventListener("click", ui.guard(NAME, function () { draw.clear(); }));
         exportButton.addEventListener("click", ui.guard(NAME, function () {
-            if (draw.shape()) exportFor(draw.points(), shapeLine.textContent);
+            if (draw.shape()) exportFor(draw.points(), shapeLine.textContent, draw.exactRect());
         }));
         render();
 
@@ -728,7 +1127,9 @@
             toggle: function () { show(panel.hidden); },
             onToggle: function (fn) { onToggle = fn; },
             elements: {whole: whole, tools: toolButtons, hint: hint, shapeLine: shapeLine, finishButton: finishButton,
-                clearButton: clearButton, exportButton: exportButton, message: message, closeX: closeX}
+                clearButton: clearButton, exportButton: exportButton, message: message, closeX: closeX,
+                lengthBox: lengthBox},
+            fields: function () { return fields; }
         };
     }
 
@@ -764,7 +1165,8 @@
 
     return {
         start: start, SELECTORS: SELECTORS, paintOf: paintOf, distance: distance, destination: destination, circlePoints: circlePoints,
-        geodesicArea: geodesicArea, formatArea: formatArea, toGeoJSON: toGeoJSON, mapTasks: mapTasks,
+        geodesicArea: geodesicArea, formatArea: formatArea, formatLength: formatLength, parseLength: parseLength,
+        stretch: stretch, frame: frame, exactRect: exactRect, toGeoJSON: toGeoJSON, mapTasks: mapTasks,
         dialogTasks: dialogTasks, drawer: drawer, controller: controller, addButton: addButton,
         CIRCLE_POINTS: CIRCLE_POINTS
     };

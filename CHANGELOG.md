@@ -8,6 +8,17 @@ Tested on WebODM 4.1.1 too.
   TweakUI's scripts again (about 400 KB, 1.3 MB on the settings page). TweakUI now serves them itself, kept by the
   browser and checked for changes on each page (about 10 KB).
 
+### 2D Map
+
+- **Advanced Map Export: an area sized by its lengths.** A drawn rectangle or polygon shows each side's length on
+  the map, a circle its diameter and circumference, in the map's unit system; type any of them in the Export panel
+  (or click it on the map) and the shape follows, its first corner staying where it is (a polygon's side is
+  stretched, so a square outline stays square). A rotate handle beside the middle turns a rectangle or polygon to
+  line it up with what is on the map. A rectangle that isn't turned is exported at exactly its lengths, square to the
+  export's coordinate system, so the image can be scaled in CAD by its length. Lengths and areas are now measured on
+  the WGS84 ellipsoid, not a sphere (up to 0.7% apart).
+- The Export dialog shows the image's size on the ground beside its pixels ("500 x 300 px, 25 x 15 m").
+
 ### 3D Map
 
 - **Source Frames** and **Zoom to Pointer** no longer pick a part of the textured model or the point cloud that the

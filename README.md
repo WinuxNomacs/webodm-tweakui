@@ -30,7 +30,7 @@ Every feature is off until you turn it on, except the theme menu.
   with a live preview (imported and exported as JSON) or themes an administrator publishes to every user; a sample of
   WebODM's controls in the current theme, and a theme menu in the header.
 - [**2D Map**](https://winuxnomacs.github.io/webodm-tweakui/map-2d): orthophoto, elevation and plant health exports for CAD
-  and GIS, of the whole map or an area drawn on it, one task or several together on one pixel grid: smaller, in
+  and GIS, of the whole map or an area drawn on it and sized by its lengths, one task or several together on one pixel grid: smaller, in
   another CRS, as a GeoTIFF for CAD, a JPEG or PNG with its world file, or elevations as an ESRI ASCII Grid or XYZ
   points for a Civil 3D surface (Advanced Map Export); panels you can drag
   anywhere within the map (Movable Panels), the project's other tasks' orthophotos over the task's own or side by side with it, with a

@@ -69,6 +69,8 @@
     var LAYER_ORDER = ["orthophoto", "dsm", "dtm", "plant"];
     var LAYER_NAMES = {orthophoto: "Orthophoto", dsm: "Surface Model", dtm: "Terrain Model", plant: "Plant Health"};
     var Z_UNITS = {m: "metres", ft: "feet", ftUS: "US survey feet"};
+    // The ground size's unit, for a CRS's unit
+    var GROUND_UNITS = {m: "m", ft: "ft", ftUS: "US ft"};
     var MODES = [{id: "resolution", label: "Resolution"}, {id: "percent", label: "Percent"},
         {id: "longest", label: "Longest Side"}];
     var CRS_CHOICES = [{id: "task", label: ""}, {id: "4326", label: "Lat/Lon (EPSG:4326)"},
@@ -238,6 +240,7 @@
 
     // The Export dialog for a task: builds it and shows it. deps: fetch, jQuery ($, for the modal), navigate(url),
     // setTimeout, clearTimeout, now(). options (the 2D map's Export control): area (a GeoJSON Polygon in EPSG:4326),
+    // rect (an unturned rectangle, built square to the export's grid at exactly its size: {corner, width, height}),
     // areaLabel, tasks ([{id, name, ticked, outside}] of ids.project): a Tasks list, and with several ticked one
     // export of them all (one zip, on one pixel grid). Returns its controller (for tests)
     function openDialog(doc, win, ids, deps, options) {
@@ -250,6 +253,7 @@
         var now = deps.now || function () { return Date.now(); };
         options = options || {};
         var area = options.area || null;
+        var rect = area && options.rect || null;
         var base = "/api/plugins/tweakui/export/" + encodeURIComponent(ids.project);
         var tasks = (options.tasks && options.tasks.length ? options.tasks : [{id: ids.task, ticked: true}]).map(function (t) {
             return {id: String(t.id), name: t.name || "", ticked: !!t.ticked && !t.outside, outside: !!t.outside};
@@ -278,6 +282,7 @@
         function bodyOf(params, extra) {
             var b = Object.assign({}, extra || {}, params);
             if (area) b.area = area;
+            if (rect) b.rect = rect;
             if (many()) b.tasks = ticked();
             return b;
         }
@@ -713,8 +718,8 @@
                         setResult(manyLines(r.data), false);
                         return;
                     }
-                    setResult(r.data.width + " x " + r.data.height + " px, about " + size(r.data.estimated_bytes) +
-                        " before compression: " + r.data.filename + zLine([r.data]), false);
+                    setResult(r.data.width + " x " + r.data.height + " px" + groundLine(r.data) + ", about " +
+                        size(r.data.estimated_bytes) + " before compression: " + r.data.filename + zLine([r.data]), false);
                 }), ui.guard(NAME, function () {
                     if (seq !== drySeq || closed) return;
                     setResult("The size couldn't be checked (no answer from the server).", false);
@@ -743,6 +748,14 @@
         }
 
         // The unit the elevations are given in, when an elevation model is in the export
+        // ", 150 x 100 m": the image's size on the ground, in the CRS's unit (none in degrees)
+        function groundLine(d) {
+            var unit = GROUND_UNITS[d.units];
+            if (!unit || !d.ground) return "";
+            var two = function (n) { return String(parseFloat(n.toFixed(2))); };
+            return ", " + two(d.ground[0]) + " x " + two(d.ground[1]) + " " + unit;
+        }
+
         function zLine(parts) {
             var unitName = parts.map(function (part) { return part.z_units; }).filter(Boolean)[0];
             return unitName ? "\nElevations in " + (Z_UNITS[unitName] || unitName) + "." : "";
