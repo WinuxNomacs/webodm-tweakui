@@ -38,8 +38,9 @@
   `__tests__/ortho_export.test.js` (Jest 529); screenshot `ortho-export-turn`, docs "Turning the image" in
   `docs/map-2d.md`; live check `dev/export-turn-check.js`, `dev/export-check.py` with the North Arrow and previews.
   Django 247 on 4.1.1 and 3.3.2; live on both (previews 150 to 190 ms, all 200; the turned PNG's world file and arrow
-  right). Open: `main.css`'s `var(--delete-button-bg)` error border is empty outside the admin area (from the ground
-  area phase), to fix on its own branch. See "Phase 2: the dial, the preview and the north arrow".
+  right). Fixed after it (branch `length-error-border`): an invalid length box in the Export panel had a border in
+  the text colour, not red (`main.css` used `var(--delete-button-bg)`, which exists only in WebODM's admin area, and
+  so reset Bootstrap's `.has-error` border); the rule is gone, WebODM's own red applies on both stacks. See "Phase 2: the dial, the preview and the north arrow".
 - **Advanced Map Export: a turned image, phase 1 (the engine)** (2026-12-06) — branch `turned-engine`: the API's
   `turn` (`export.py` `_turn`, `_turned_grid`, `UNTURNED`; `plan`'s turned grid, name and refusals; `make`'s `warp`
   into a target made first, with gdalwarp's XSCALE/YSCALE, and `paint` north up with the turn put back after),
