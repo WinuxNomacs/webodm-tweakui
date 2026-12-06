@@ -6,7 +6,7 @@
 - Nothing planned: the turned image (phases 1 to 3) is done; see "Done".
 
 - **Release review leftovers** (the 1.3.0 review, 2026-12-06) — the findings not fixed before 1.3.0; see "Release
-  review 1.3.0: left for later". One decision is the user's: limits on what one user's exports may take.
+  review 1.3.0: left for later". Export limits: left for later (the user, 2026-12-06).
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -4511,6 +4511,7 @@ resolution or turn, so a number after it can't meet another's).
   hours (WebODM sets no time limit; ours is 600 s + 1 s per 250,000 px). Previews run in the web process, with no
   rate limit. Options: a running-export limit per user, a total pixel cap, the space of running exports reserved,
   or as it is (WebODM's own exports have none).
+  Decided (the user, 2026-12-06): left for later; 1.3.0 ships as it is.
 
 **Low, to fix when near (with a test each):**
 - Settings page radio buttons and the Performance page's number boxes: overlapping saves can show a value other
