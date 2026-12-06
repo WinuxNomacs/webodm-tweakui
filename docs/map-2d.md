@@ -98,8 +98,8 @@ An **Export** button joins the map's buttons at the bottom right (beside Share).
 
 ### Sizing the area by its lengths
 
-Each side of a drawn rectangle or polygon shows its length on the map, and a circle its radius and diameter (on a
-dashed line across it) and circumference, in the map's unit system: metres, or feet (US survey feet in the imperial (US) system),
+Each side of a drawn rectangle or polygon shows its length on the map, and a circle its radius (**R:**, on a dashed
+line from its centre to its edge), diameter (**D:**, above its middle) and circumference (**C:**, at its top), in the map's unit system: metres, or feet (US survey feet in the imperial (US) system),
 to the centimetre or hundredth of a foot. They change with the Units menu.
 
 - The panel has a box for each: **Width** and **Height** for a rectangle, **Side 1**, **Side 2** and so on for a

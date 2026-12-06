@@ -28,6 +28,10 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **Advanced Map Export: the circle's labels named** (asked in chat, 2026-12-06) — branch `circle-labels`: R:, D:
+  and C: before the radius, diameter and circumference on the map, the diameter at the centre above the middle
+  handle (`ortho_export_map.js` `labelsOf`, `main.css` `.tweakui-ex-above`, its test, `docs/map-2d.md`). Live on
+  4.1.1 and 3.3.2.
 - **Advanced Map Export: the circle's Radius** (asked in chat, 2026-12-06) — branch `circle-radius`: a Radius box
   and label (on the right half of the line across the circle) beside Diameter and Circumference, linked to them;
   `ortho_export_map.js`, its test, `docs/map-2d.md`, `dev/export-lengths-check.js`. Live on 4.1.1 and 3.3.2.
