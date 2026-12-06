@@ -3,14 +3,10 @@
 ## Phases (current and upcoming)
 
 **Up next**
-- **3D picks ignore the point cloud's crop** (found in the 4.1.1 phase, 2026-12-05; the user: fix it on its own
-  branch) — Potree's point-cloud pick in `pick3d.js` lands on the cut-away cloud of a cropped task (it stays pickable
-  at zero opacity under the textured model). Skip such a hit as `croppedOut` does for the model, with a test and a
-  live check on 4.1.1 and 3.3.2 (a task imported there). See "WebODM 4.1.1 compatibility", Progress.
 - **Advanced Map Export: ground-area editing** (an outside user's request, 2026-12-05; designed with the user
   2026-12-06) — side lengths on the 2D map's drawn rectangle and polygon, editable in the Export panel, a rotate
   handle, lengths on the WGS84 ellipsoid, and an unrotated rectangle exported at exactly its typed size. See
-  "Advanced Map Export: size in metres", The design. Planned; which of the two goes first is open.
+  "Advanced Map Export: size in metres", The design. Planned.
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -32,6 +28,12 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **3D picks ignore the point cloud's crop** (2026-12-06) — branch `pointcloud-crop-pick`: `pick3d.js` `cloudPick`
+  gives Potree's pick material (`pickState.material`, no crop of its own) the cloud's `cropVertices` for TweakUI's
+  pick and its own value back after, and drops a hit still outside the crop (`inside`, shared with `croppedOut`);
+  3 tests in `__tests__/pick3d.test.js`, 2 seen failing first. Live, the cloud cropped to its left half in the page:
+  4.1.1 0 of 29 hits outside (Potree's own pick 44 of 65), 3.3.2 0 of 36 (47 of 74), on a task imported there and
+  removed after. Jest 505, ESLint.
 - **WebODM 4.1.1 compatibility** (2026-12-05) — branch `webodm-4.1.1`: the 8005 stack on 4.1.1 (`dev/webodm.sh`,
   docs, skills, scripts); `plugin.py` `public_file` (public/ with `Cache-Control: no-cache`, the last mount point),
   tests `test_the_public_files_are_kept_by_the_browser_and_asked_again_on_each_page`,
@@ -1246,8 +1248,7 @@ Export dialog, which covers the map. Rectangle and Polygon first; Circle stays a
   rotated shape's larger north-up box is clear.
 
 Open, with defaults unless the user says otherwise: 2 decimals (cm, hundredths of a foot); a length must be more than
-0; a polygon edit that makes sides cross is allowed (the export takes the shape as drawn); which goes first, this or
-the point-cloud crop fix.
+0; a polygon edit that makes sides cross is allowed (the export takes the shape as drawn). The point-cloud crop fix went first (the user, 2026-12-06).
 
 ## Orthophoto Export (asked in chat, 2026-11-30)
 

@@ -1,5 +1,5 @@
 // WebODM's 3D view, for Source Frames and Zoom to Pointer (loaded before them, as window.TweakUI.pick3d): the point
-// under the pointer, on the point cloud (Potree's pick) or on a mesh shown (the textured model), whichever is nearer
+// under the pointer, on the point cloud (Potree's pick, within the task's crop) or on a mesh shown (the textured model), whichever is nearer
 // (not on the photos' frustums, Potree's measurements or TweakUI's own marks); and the viewer once the page has it.
 // UMD, so Jest can load it.
 (function (root, factory) {
@@ -35,7 +35,7 @@
         var best = null;
         var clouds = (viewer.scene.pointclouds || []).filter(function (p) { return p.visible; });
         if (clouds.length && Potree.Utils && Potree.Utils.getMousePointCloudIntersection) {
-            var hit = Potree.Utils.getMousePointCloudIntersection(mouse, camera, viewer, clouds, {pickClipped: false});
+            var hit = cloudPick(Potree, mouse, camera, viewer, clouds);
             if (hit) best = {point: hit.location, distance: camera.position.distanceTo(hit.location)};
         }
         var raycaster = new THREE.Raycaster();
@@ -49,6 +49,49 @@
         return best;
     }
 
+    // A cloud's crop (WebODM's, on its material: the task's crop in the scene's coordinates), or null
+    function cropOf(cloud) {
+        var crop = cloud && cloud.material && cloud.material.cropVertices;
+        return crop && crop.length >= 3 ? crop : null;
+    }
+
+    // Potree's point-cloud pick, seeing only what the task's crop shows: WebODM crops the cloud as it is drawn, and
+    // Potree's pick renders the cloud again through its own pick material (pickState, made on a cloud's first pick),
+    // which has no crop, so it found the cut-away points. That material is given the cloud's crop for this pick and
+    // its own value back after (WebODM's measurements pick through it too); a hit still outside the crop is dropped
+    function cloudPick(Potree, mouse, camera, viewer, clouds) {
+        function once() {
+            var saved = clouds.map(function (cloud) {
+                var material = cropOf(cloud) && cloud.pickState && cloud.pickState.material;
+                if (!material) return null;
+                var was = material.cropVertices;
+                material.cropVertices = cropOf(cloud);
+                return {material: material, was: was};
+            });
+            try {
+                return Potree.Utils.getMousePointCloudIntersection(mouse, camera, viewer, clouds, {pickClipped: false});
+            } finally {
+                saved.forEach(function (s) { if (s) s.material.cropVertices = s.was; });
+            }
+        }
+        var unready = clouds.some(function (cloud) { return cropOf(cloud) && !cloud.pickState; });
+        var hit = once();
+        if (unready) hit = once();
+        if (hit && hit.location && !inside(cropOf(hit.pointcloud), hit.location)) return null;
+        return hit;
+    }
+
+    // Whether p (x, y) is inside a crop's polygon; anywhere, without a crop
+    function inside(crop, p) {
+        if (!crop) return true;
+        var within = false;
+        for (var i = 0, j = crop.length - 1; i < crop.length; j = i++) {
+            var a = crop[i], b = crop[j];
+            if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) within = !within;
+        }
+        return within;
+    }
+
     // Whether a hit is on a part of WebODM 4.1.1's streamed textured model (an NXTObject) that the task's crop hides:
     // the crop is applied as it is drawn, so its triangles are still there. Its cropVertices are in the coordinates
     // of the object's parent (ModelView's modelRoot), as the drawing tests them. The GLB model comes cropped
@@ -57,13 +100,7 @@
         while (nxt && !nxt.isNXTObject) nxt = nxt.parent;
         var crop = nxt && nxt.cropVertices;
         if (!crop || crop.length < 3) return false;
-        var p = nxt.parent ? nxt.parent.worldToLocal(hit.point.clone()) : hit.point;
-        var inside = false;
-        for (var i = 0, j = crop.length - 1; i < crop.length; j = i++) {
-            var a = crop[i], b = crop[j];
-            if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
-        }
-        return !inside;
+        return !inside(crop, nxt.parent ? nxt.parent.worldToLocal(hit.point.clone()) : hit.point);
     }
 
     // Calls back with the 3D view's Potree viewer and its action buttons' row, once WebODM's 3D page has both
