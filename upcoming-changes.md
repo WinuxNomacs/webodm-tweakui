@@ -5,6 +5,9 @@
 **Up next**
 - Nothing planned: the turned image (phases 1 to 3) is done; see "Done".
 
+- **Release review leftovers** (the 1.3.0 review, 2026-12-06) — the findings not fixed before 1.3.0; see "Release
+  review 1.3.0: left for later". One decision is the user's: limits on what one user's exports may take.
+
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
 
@@ -4492,3 +4495,43 @@ Builds on `record` and `state.history`, which are kept in the page today and los
   well under the browser's limit, and a failed write (quota) only skips that save.
 Tests: Jest (saved and read back, old readings dropped, broken or missing storage starts fresh, counters kept).
 Docs `performance.md` (Graphs: "reloading the page starts again" changes), CHANGELOG.
+
+
+## Release review 1.3.0: left for later (2026-12-06)
+
+A full review of the plugin before 1.3.0 (five reviewers, by area; each finding checked in the code before acting).
+Fixed on branch `review-fixes` (see CHANGELOG 1.3.0's Fixes). Rejected after checking: the Export panel above the
+dialog (live, the dialog covers it), the Turn row too wide on a phone (measured, it fits), a KMZ's name breaking
+its XML (GDAL escapes it), two files of one name in a several-task zip (a name always ends with its layer,
+resolution or turn, so a number after it can't meet another's).
+
+**The user's decision:**
+- **Export limits.** One user can start several large exports at once (a public task's too): each checks free disk
+  space alone, so together they can take the space WebODM processes tasks in, and hold the worker's slots for
+  hours (WebODM sets no time limit; ours is 600 s + 1 s per 250,000 px). Previews run in the web process, with no
+  rate limit. Options: a running-export limit per user, a total pixel cap, the space of running exports reserved,
+  or as it is (WebODM's own exports have none).
+
+**Low, to fix when near (with a test each):**
+- Settings page radio buttons and the Performance page's number boxes: overlapping saves can show a value other
+  than the one saved (`settings_page.js` 150, 382; `performance_page.js` `numberControl.commit`).
+- `units_menu.js`: when localStorage refuses, WebODM's own unit menu is set back to the old system.
+- Storage page and theme editor: an error inside a success handler leaves "Loading" with no message.
+- `core.js` `rowMenu`: ArrowUp before focus is in the list goes to the second-to-last item.
+- Performance page: the Processes table rebuilt every refresh loses keyboard focus on a resize handle and can drop a
+  Copy click; an HTML 403 (an expired session) shows "Error 403" with no hint to sign in again.
+- `movable_controls.js`: no pointer capture, so a panel follows the mouse after a release outside the window.
+- `task_details.js` and `preset_menu.js`: body observers that build rows on every change (`task_details`) or run on
+  every page (`preset_menu`): work on every Dashboard update.
+- `zoom_override.js`: a sensitivity other than 100% makes every zoom fractional (`zoomSnap` 0), so tiles rest scaled.
+- Callbacks not wrapped in `TweakUI.guard` (the repo's rule): `source_frames.js`, `other_tasks.js` 309-356,
+  `nav_pane.js` 205, `task_details.js` 232, `task_options.js` 140.
+- Server: access settings and published themes saved by two superusers at once can lose one (the lock is the user's
+  own row); `.tmp` tiles left by a killed process stay until the cache is pruned; `task_log.py`'s cache has no lock
+  (only a threaded server); `frames.py` answers 500 for a corrupt DSM or an odd shot (only `FramesError` is caught);
+  `performance.py`'s photo removal calls the node without the 3 s timeout.
+- Export: the zip step doesn't stop on Cancel or the deadline within one large file, and deflates TIFFs already
+  compressed; any `TypeError` in WebODM's `export_raster` reads "isn't available"; `_no_values` reads the DEM at 256 px
+  at most, so a thin area over a small patch of elevations could be refused.
+- By design, noted: the Performance page shows the server's figures to every user it isn't withheld from, and asks
+  every node they can see every few seconds; a tile with the task's version is kept a year by the browser.
