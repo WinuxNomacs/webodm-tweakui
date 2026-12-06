@@ -5,7 +5,8 @@
 **Up next**
 - **Advanced Map Export: ground-area editing** (an outside user's request, 2026-12-05; designed with the user
   2026-12-06) — side lengths on the 2D map's drawn rectangle and polygon, editable in the Export panel, a rotate
-  handle, lengths on the WGS84 ellipsoid, and an unrotated rectangle exported at exactly its typed size. See
+  handle, lengths on the WGS84 ellipsoid, and an unrotated rectangle exported at exactly its typed size; the circle's
+  diameter and circumference too (new.md, 2026-12-06). See
   "Advanced Map Export: size in metres", The design. Planned.
 
 **Then**
@@ -1249,6 +1250,13 @@ Export dialog, which covers the map. Rectangle and Polygon first; Circle stays a
 
 Open, with defaults unless the user says otherwise: 2 decimals (cm, hundredths of a foot); a length must be more than
 0; a polygon edit that makes sides cross is allowed (the export takes the shape as drawn). The point-cloud crop fix went first (the user, 2026-12-06).
+
+**The circle** (new.md, 2026-12-06): once drawn, show its circumference and diameter in the Export panel and on the
+shape itself, and let them be typed like a rectangle's or polygon's lengths. Builds on the same labels, fields and
+ellipsoid lengths. Proposed: the centre (where the drag starts) stays fixed; the two fields are linked (typing one
+updates the other, circumference = pi x diameter, near enough at a site's scale); a diameter label across the circle
+and a circumference label on its edge; clicking one focuses its field. Open: in this phase with the rectangle and
+polygon, or right after it.
 
 ## Orthophoto Export (asked in chat, 2026-11-30)
 
