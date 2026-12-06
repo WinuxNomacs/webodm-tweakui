@@ -538,11 +538,33 @@ html.tweakui-dragging, html.tweakui-dragging * { user-select: none; }
 .tweakui-export .tweakui-export-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .tweakui-export .tweakui-export-ask .btn + .btn { margin-left: 0; }
 .tweakui-export .tweakui-export-question { font-weight: bold; }
+/* The Turn row: the dial (a round face, its frame the image, its needle north), the box, the sentence, the preview.
+   Colours from the theme-* classes the script gives the face, needle and preview, through currentColor */
+.tweakui-export .tweakui-export-turn { display: flex; align-items: flex-start; gap: 12px; }
+.tweakui-export .tweakui-export-dial { flex: 0 0 auto; width: 72px; height: 72px; border-width: 2px; border-style: solid; border-radius: 50%; cursor: grab; touch-action: none; }
+.tweakui-export .tweakui-export-dial svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.tweakui-export .tweakui-export-dial:focus { outline: 2px solid currentColor; outline-offset: 2px; }
+.tweakui-export .tweakui-export-dial.disabled { cursor: not-allowed; opacity: 0.4; }
+.tweakui-export .tweakui-export-dial-frame { fill: currentColor; fill-opacity: 0.08; stroke: currentColor; stroke-opacity: 0.5; stroke-width: 1.5; stroke-dasharray: 4 3; }
+.tweakui-export .tweakui-export-dial-needle path, .tweakui-export .tweakui-export-dial-needle text { fill: currentColor; }
+.tweakui-export .tweakui-export-dial-needle line { stroke: currentColor; stroke-width: 3; }
+.tweakui-export .tweakui-export-dial-needle text { font-size: 14px; font-weight: bold; }
+.tweakui-export .tweakui-export-turn-side { flex: 1 1 auto; min-width: 0; }
+.tweakui-export .tweakui-export-turn-controls { display: flex; align-items: center; gap: 6px; }
+.tweakui-export .tweakui-export-turn-box { width: 90px; }
+.tweakui-export .tweakui-export-arrow { padding-top: 4px; }
+.tweakui-export .tweakui-export-preview { display: flex; align-items: center; justify-content: center; margin-top: 8px; min-height: 60px; max-width: 216px; padding: 4px; border-width: 1px; border-style: solid; border-radius: 4px; }
+.tweakui-export .tweakui-export-preview img { display: block; max-width: 100%; height: auto; }
+.tweakui-export .tweakui-export-preview-note { font-size: 90%; padding: 8px; }
+.tweakui-export .tweakui-export-preview-waiting img { opacity: 0.5; }
 @media (max-width: 767px) {
     .tweakui-export .btn, .tweakui-export .form-control { min-height: 44px; }
     .tweakui-export .tweakui-export-modes { display: flex; }
     .tweakui-export .tweakui-export-modes .btn { flex: 1 1 auto; }
     .tweakui-export .tweakui-export-value input, .tweakui-export .tweakui-export-epsg { width: 100%; }
+    .tweakui-export .tweakui-export-dial { width: 96px; height: 96px; }
+    .tweakui-export .tweakui-export-turn-box { font-size: 16px; }
+    .tweakui-export .tweakui-export-preview { max-width: none; }
 }
 
 /* Advanced Map Export on the 2D map (ortho_export_map.js): the Export button among WebODM's action buttons,

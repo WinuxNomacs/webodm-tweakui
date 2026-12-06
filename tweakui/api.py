@@ -8,6 +8,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import HttpResponse, HttpResponseNotModified
+from django.http.response import HttpResponseBase
 from django.utils.cache import patch_vary_headers
 from django.utils.text import slugify
 from rest_framework import exceptions, permissions, status
@@ -243,11 +244,21 @@ class FramesView(TaskView):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
+def _preview_answer(png):
+    """A preview's answer: the PNG, never cached, or 204 when there is none"""
+    if png is None:
+        return HttpResponse(status=status.HTTP_204_NO_CONTENT)
+    res = HttpResponse(png, content_type="image/png")
+    res["Cache-Control"] = "no-store"
+    return res
+
+
 def _export_answer(work):
     """An export view's answer: work()'s, or the export's refusal as a 404 (no orthophoto) or a 400, or a 500 with
     a sentence for anything unexpected"""
     try:
-        return Response(work())
+        answer = work()
+        return answer if isinstance(answer, HttpResponseBase) else Response(answer)
     except export.NoOrthophoto as e:
         return Response({"detail": str(e)}, status=status.HTTP_404_NOT_FOUND)
     except export.ExportError as e:
@@ -261,8 +272,9 @@ def _export_answer(work):
 class ExportView(TaskView):
     """/api/plugins/tweakui/export/<project>/<task>, 2D Map > Advanced Map Export (export.py), for a user who
     has it on and may see the task (WebODM's task permissions). GET: the orthophoto (export.describe). POST: an
-    export: {area, scale or resolution, epsg, format, background}; with dry_run, what it would make (export.summary);
-    otherwise {celery_task_id, filename} for WebODM's /api/workers/, or {url, filename} when nothing would change"""
+    export: {area, scale or resolution, epsg, format, background, turn, north_arrow}; with dry_run, what it would make
+    (export.summary); with preview, a small PNG of it (export.preview; 204 when there is none); otherwise
+    {celery_task_id, filename} for WebODM's /api/workers/, or {url, filename} when nothing would change"""
 
     def task(self, request, project_pk, pk):
         task = self.get_and_check_task(request, pk)
@@ -283,9 +295,12 @@ class ExportView(TaskView):
         task = self.task(request, project_pk, pk)
         data = request.data if isinstance(request.data, dict) else None
         dry_run = bool(data and data.get("dry_run"))
+        preview = bool(data and data.get("preview"))
 
         def work():
             p = export.plan(task, data)
+            if preview:
+                return _preview_answer(export.preview(p))
             return export.summary(p) if dry_run else export.start(task, p)
 
         return self.answer(work)
@@ -295,7 +310,8 @@ class ExportManyView(TaskView):
     """POST /api/plugins/tweakui/export/<project>, several tasks of a project in one export (the 2D map's Export
     control, export.plan_many): {tasks: [task ids], area, scale or resolution, epsg, format, background}, each task
     checked against WebODM's task permissions; with dry_run, each task's size and the zip's name
-    (export.summary_many), otherwise {celery_task_id, filename, deadline}"""
+    (export.summary_many); with preview, a small PNG of them (export.preview; 204 when there is none); otherwise
+    {celery_task_id, filename, deadline}"""
 
     def post(self, request, project_pk=None):
         data = request.data if isinstance(request.data, dict) else {}
@@ -316,9 +332,12 @@ class ExportManyView(TaskView):
             raise exceptions.PermissionDenied("Advanced Map Export is off in your TweakUI settings")
         project = tasks[0].project if tasks else None
         dry_run = bool(data.get("dry_run"))
+        preview = bool(data.get("preview"))
 
         def work():
             p = export.plan_many(project, tasks, data)
+            if preview:
+                return _preview_answer(export.preview(p))
             return export.summary_many(p) if dry_run else export.start_many(p)
 
         return _export_answer(work)

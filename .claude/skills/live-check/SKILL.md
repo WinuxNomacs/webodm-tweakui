@@ -74,7 +74,13 @@ outside an area, and the zips' world file, `.prj` and boundary files.
 - Synthetic touch: the first tap after a CDP touch sequence is lost in headless Chromium, also after a plain pan
   (the map check taps the panel's title first). Leaflet keeps a closed popup for its 200 ms fade: a press right after
   closing one lands on it.
-- Afterwards, as for the engine: the project, the uploads and the `tweakui-export-*` folders in both workers.
+- `node dev/export-turn-check.js BASE USER PASSWORD OUTDIR TASK [PROJECT]` checks the dialog's Turn row: the dial
+  dragged and a turn typed with a decimal comma (the sentence, the size line's "turned", the preview following), a
+  turned PNG with the North Arrow downloaded to OUTDIR (look at it: the arrow top right, pointing to north), KMZ
+  greying the dial, the North Arrow remembered and the turn not, and a phone width. It prints the preview answers
+  (200s; a 204 means no preview).
+- Afterwards, as for the engine: the project, the uploads and the `tweakui-export-*` folders in both workers (and any
+  `tweakui-preview-*` left in the web container's temporary folder: there should be none).
 
 ## Advanced Map Export's layers (Surface Model, Terrain Model, Plant Health)
 

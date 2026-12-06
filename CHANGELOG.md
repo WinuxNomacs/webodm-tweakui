@@ -18,6 +18,11 @@ Tested on WebODM 4.1.1 too.
   export's coordinate system, so the image can be scaled in CAD by its length. Lengths and areas are now measured on
   the WGS84 ellipsoid, not a sphere (up to 0.7% apart).
 - The Export dialog shows the image's size on the ground beside its pixels ("500 x 300 px, 25 x 15 m").
+- **Advanced Map Export: a turned image.** The Export dialog's new Turn row turns the exported image so another
+  direction is up (a building's wall, a property line), everything keeping its place on the ground: drag the dial's
+  north needle or type the degrees. A preview shows the export as it will come out, and a North Arrow can be drawn in
+  the image's top right corner. The georeferencing carries the turn (GeoTIFF's transformation tag, the world file's
+  rotation terms); ASCII Grid, XYZ Points, KMZ and latitude and longitude can't be turned.
 
 ### 3D Map
 
