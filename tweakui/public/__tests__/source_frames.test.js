@@ -83,8 +83,22 @@ test("the window lists the photos best first and shows the chosen one with its p
     expect(items[1].classList.contains("active")).toBe(true);
     expect(props()[0]).toEqual(["File", "c.jpg"]);
     // The full frame, then the window's close
-    container.querySelector(".tweakui-sf-open").click();
-    expect(document.querySelector(".tweakui-sf-viewer img").getAttribute("src")).toContain("c.jpg?size=99999999");
+    // The full frame: WebODM's largest thumbnail at once (1024 px, its cap), then the photo itself once loaded, sized
+    // from the photo's shape so both fill the same box
+    const loading = [];
+    const Image = window.Image;
+    window.Image = function () { const i = {}; loading.push(i); return i; };
+    try {
+        container.querySelector(".tweakui-sf-open").click();
+    } finally {
+        window.Image = Image;
+    }
+    const shown = document.querySelector(".tweakui-sf-viewer img");
+    expect(shown.getAttribute("src")).toContain("c.jpg?size=1024");
+    expect(shown.parentNode.style.getPropertyValue("--tweakui-sf-aspect")).toBe(String(4000 / 3000));
+    expect(loading[0].src).toBe("/api/projects/3/tasks/a/images/download/c.jpg");
+    loading[0].onload();
+    expect(shown.getAttribute("src")).toBe("/api/projects/3/tasks/a/images/download/c.jpg");
     container.querySelector(".tweakui-sf-close").click();
     expect(document.querySelector(".tweakui-sf-viewer")).toBeNull();
     expect(container.querySelector(".tweakui-sf-window")).toBeNull();
