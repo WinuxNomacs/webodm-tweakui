@@ -1309,6 +1309,12 @@ answers as decided; a turn out of range or not a number is a 400 with a sentence
 - **ASCII Grid, XYZ and KMZ refuse a turn** with a sentence ("ASCII Grid can't be turned: export it north up or as
   GeoTIFF"); in phase 2 the dial is greyed out for them with that hint. In a several-layer export, a turned request
   with one of them is refused the same way, naming the layer.
+- **Why, checked 2026-12-06** (the user's decisions the same day): ASCII Grid's header (Esri's spec: `NCOLS`,
+  `NROWS`, `XLLCORNER`/`XLLCENTER`, one `CELLSIZE`) has no angle, and GDAL 3.8.4 writes a turned grid north up
+  without a word; XYZ has no formal standard, and GDAL's reader wants rows of one Y (its writer refuses a turned
+  grid). KMZ stays north up: a single turned GroundOverlay (KML's `<rotation>`) is not wanted. Latitude and longitude
+  (EPSG:4326) is a choice, not a format limit (a GeoTIFF or world file in degrees can hold rotation terms): kept
+  north up because a turn in degrees is slanted on the ground.
 - **Program support**: the user tests turned files (GeoTIFF (CAD), PNG + world file) in SolidCraft and/or Blender;
   then it is taken to work, and the docs say what it was tested in and that other programs (AutoCAD, QGIS) may
   differ. The dev stack's turned test files are made for that at the end of the phase.
