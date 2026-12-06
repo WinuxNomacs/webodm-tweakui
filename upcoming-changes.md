@@ -6,8 +6,8 @@
 - **Advanced Map Export: a turned image** (asked in chat, 2026-12-06) — export the image turned so a chosen
   direction is up (north no longer straight up), the objects keeping their true positions; set by a turned rectangle
   on the map or a compass dial in the Export dialog; georeferencing kept, turned; an optional north arrow. Phases 1
-  (the engine) and 2 (the dial, the preview, the north arrow) built; phase 3 (the map's turned rectangle) next, to be
-  planned with the user. See "Advanced Map Export: a turned image".
+  (the engine) and 2 (the dial, the preview, the north arrow) built; phase 3 (the map's turned rectangle) planned with
+  the user's decisions, ready to build. See "Advanced Map Export: a turned image".
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -1390,8 +1390,74 @@ and north arrow in the request, the turn not remembered and the arrow remembered
 Grid, a turned PNG with the north arrow downloaded and looked at; phone width; `dev/export-check.py` gains the north
 arrow and the preview call.
 
-**Open:**
-- Phase 3: the map's turned rectangle sets the turn (its sides the image's edges, exactly its typed size).
+### Phase 3: the map's turned rectangle (planned 2026-12-06)
+
+A rectangle turned on the 2D map (the Export panel's rotate handle) turns the export: its sides become the image's
+edges and the image is exactly its typed size, as an unturned rectangle is today. Builds on phase 1's turned grid and
+phase 2's dial. Today a turned rectangle goes to the dialog as its outline only (`exactRect` is null unless the angle
+is a quarter turn) and exports as the north-up box around it, the Background outside it.
+
+**Decided (the user, 2026-12-06):**
+- **The side on top when drawn stays the top**: the turn follows the rotate handle all the way (a rectangle turned
+  100° on the map exports turned 100°, sideways; 180° upside down). So a rectangle snapped to a quarter turn now
+  exports turned by it too, where today it exports north up; North Up in the dial gives that back (below).
+- **Quarter turns stay exact**: the dialog's dial starts at the rectangle's turn. The rectangle stays exactly its
+  size whenever the image's turn is the rectangle's plus a multiple of 90° (width and height swap in the image at
+  ±90°); any other angle exports the rectangle as a cut area in a turned box, the Background in its corners, and the
+  sentence says so. North Up (0) is such a quarter turn for a rectangle turned 90° or 180°.
+- **No mark on the map**: the dialog's preview and sentence show which side is up.
+
+**Design:**
+- **The request** (`ortho_export.js`, from `ortho_export_map.js`): `rect` is sent for every rectangle, turned or
+  not: `{corner, width, height, angle}`, angle the rectangle's turn on the map in degrees (counterclockwise, as the
+  map's shape keeps it; 0 or absent: square to north, as today). Width and height stay the lengths along its own
+  sides from the first corner.
+- **The rectangle in the CRS** (`export.py` `_rect`): its corners worked out on the ground from the first corner (a
+  local azimuthal equidistant CRS at that corner, so the typed lengths and the angle are true there), carried into
+  the output CRS; the width side's grid direction gives the rectangle's turn in the grid (`rect_turn`, clockwise as
+  `turn` is, so a rectangle turned 30° counterclockwise on the map is about -30: minus the map's angle, corrected by
+  the grid's convergence there, a fraction of a degree to a few in UTM or State Plane), and the rectangle is
+  built square in the grid from the corner at exactly the typed lengths (as today's unturned one: grid lengths).
+- **The turn**: absent with a rectangle means the rectangle's own (`rect_turn`); a number is the turn as today. When
+  the turn is `rect_turn` plus a multiple of 90° (within 1e-6°), the turned grid is anchored on the rectangle: its
+  origin the corner that lands top left, its size the sides in whole pixels (a little longer when the resolution
+  doesn't divide them, as today), the Background past the layer's edge. Otherwise the rectangle is the area, as a
+  polygon is (phase 1's grid). The dry run answers `turn` (what the export got) and `rect_turn`.
+- **Where a turn can't be**: ASCII Grid, XYZ, KMZ, or latitude and longitude: an absent turn means north up there
+  (no refusal: the rectangle exports as today, the north-up box around it, or the area as drawn in degrees) and the
+  Turn row is greyed with its reason as in phase 2; a number is refused as today.
+- **The dialog**: for a turned rectangle the Turn row follows the rectangle (no `turn` sent, the dial and box showing
+  the answer's `turn`, the sentence ending "Set by the rectangle.") until the user moves the dial or types; from
+  then on it sends `turn`, and a turn off the rectangle's quarter turns adds "The rectangle is cut from a turned box:
+  turn by quarter turns to keep it exactly its size." A changed CRS, while following, follows the new `rect_turn`.
+  The result line and the file name say "turned" as in phase 2. Several tasks: one turned grid anchored on the
+  rectangle, as phase 1.
+- **Polygons and circles**: unchanged (the rotate handle turns a polygon's corners, which keep no angle); the dial
+  turns them as in phase 2.
+- **Docs**: `docs/map-2d.md` (Export > Advanced Map Export): the rectangle's paragraph (a turned rectangle turns the
+  image and stays its size; the quarter turns; North Up for the old north-up box), "Turning the image" (the dial
+  following the rectangle). CHANGELOG (Unreleased, with the turned image's entry). A screenshot of the dialog for a
+  turned rectangle only if the shots' existing ones don't show it (the turn shot is retaken from a turned rectangle).
+
+**What can fail, and what then** (a request answered with a sentence, as every export request):
+- `rect.angle` not a finite number: a 400 ("The rectangle's angle must be a number of degrees"); a corner or
+  length as today.
+- The corner or a side can't be carried into the CRS (outside its area of use): a 400, as today's rectangle.
+- A huge turned rectangle: the same size limits (`MAX_RECT`, JPEG's side, CAD's 4 GB, the disk check) on the turned
+  grid's size.
+
+**Tests**: Django (both stacks): `plan` for a rectangle turned 30° on the map in UTM: `rect_turn` minus the angle
+corrected by the convergence (checked against GDAL's own projection of two points), the geotransform's origin at the corner, the
+size exactly the lengths at a dividing resolution, the turn in the name; turned 90° and 180° (sideways and upside
+down, exact); the dial at the rectangle's turn plus 90° exact, plus 10° the cut area in the larger box; an absent
+turn for KMZ or EPSG:4326 north up with no refusal; a bad angle a 400; a several-task export on the rectangle's
+grid; an exported PNG's world file and a sampled pixel at a corner of the rectangle. Jest: `exactRect` sends the
+angle for any rectangle; the dialog following the rectangle (no `turn` sent, the dial set from the answer, the
+sentence), leaving it on a dial move, the quarter-turn and cut sentences, a CRS change while following.
+
+**Live**: `dev/export-lengths-check.js` (both stacks) gains a turned rectangle: 25 x 15 m turned 30° at 5 cm/px is
+500 x 300 px turned about 30°, the dial following, then +90° (300 x 500) and +10° (the larger box); a turned PNG
+downloaded, its world file read and looked at; `dev/export-check.py` a turned `rect` through the API.
 
 ## Advanced Map Export: size in metres (an outside user's request, 2026-12-05)
 
