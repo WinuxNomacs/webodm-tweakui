@@ -76,7 +76,14 @@
     var CRS_CHOICES = [{id: "task", label: ""}, {id: "4326", label: "Lat/Lon (EPSG:4326)"},
         {id: "3857", label: "Web Mercator (EPSG:3857)"}, {id: "custom", label: "Custom EPSG"}];
     var DEFAULTS = {mode: "resolution", value: "", preset: 4, crs: "task", epsg: "", format: "gtiff-cad",
-        background: "white", layer_formats: {}};
+        background: "white", layer_formats: {}, north_arrow: false};
+    // The formats that can't be turned and how the server's refusal names them (export.py's UNTURNED); a turn's
+    // refusal in latitude and longitude
+    var UNTURNED = {asc: "An ASCII Grid", xyz: "XYZ points", kmz: "A KMZ"};
+    var DEGREES_REFUSAL = "A map in latitude and longitude can't be turned: choose a CRS in metres or feet";
+    // The formats the north arrow is drawn in (export.py's ARROW_FORMATS)
+    var ARROW_FORMATS = ["gtiff-cad", "jpg", "png"];
+    var SVG = "http://www.w3.org/2000/svg";
 
     // The menu
 
@@ -175,6 +182,31 @@
             params.resolution = value / displayUnit(native.units, native.resolution).factor;
         }
         return {params: params};
+    }
+
+    // The turn: the bearing of the image's up from grid north, clockwise, -180 to 180
+
+    // A typed turn: degrees (a decimal comma too) from -180 to 180, or null
+    function parseTurn(text) {
+        var t = String(text === undefined || text === null ? "" : text).trim().replace(",", ".");
+        if (!/^[-+]?(\d+\.?\d*|\.\d+)$/.test(t)) return null;
+        var n = parseFloat(t);
+        return n >= -180 && n <= 180 ? n + 0 : null;
+    }
+
+    // An angle brought into -180 to 180
+    function wrapTurn(deg) {
+        var n = ((deg + 180) % 360 + 360) % 360 - 180;
+        return n === -180 && deg > 0 ? 180 : n + 0;
+    }
+
+    // The turn in words: where up points and where north lands
+    function turnSentence(turn) {
+        if (!turn) return "North up.";
+        var a = Math.abs(turn), deg = round(a, 6) + "\u00b0";
+        if (a === 180) return "Up points south: north is straight down. Measured from the CRS's grid north.";
+        return "Up points " + deg + " " + (turn > 0 ? "east" : "west") + " of north: north is " + deg + " to the " +
+            (turn > 0 ? "left" : "right") + " of up. Measured from the CRS's grid north.";
     }
 
     // Remembered choices (this browser)
@@ -576,6 +608,147 @@
             }), function () { /* without it the server paints the area's own range */ });
         }
 
+        // Turn: the dial (its N needle where north lands on the image), the box, North Up, the sentence, the preview
+        // and the North Arrow
+        var turn = 0, previewUrl = null, previewSeq = 0;
+        var turnRow = row(doc, "Turn:");
+        var turnLine = el(doc, "div", "tweakui-export-turn");
+        // The face a round box in the theme's colours (WebODM's theme-* classes); the frame and needle drawn in
+        // currentColor
+        var dial = el(doc, "div", "tweakui-export-dial theme-secondary theme-border theme-color-primary");
+        var face = doc.createElementNS(SVG, "svg");
+        face.setAttribute("viewBox", "-50 -50 100 100");
+        face.setAttribute("aria-hidden", "true");
+        dial.appendChild(face);
+        dial.setAttribute("role", "slider");
+        dial.setAttribute("tabindex", "0");
+        dial.setAttribute("aria-label", "Turn");
+        dial.setAttribute("aria-valuemin", "-180");
+        dial.setAttribute("aria-valuemax", "180");
+        function svg(name, attrs, parent) {
+            var node = doc.createElementNS(SVG, name);
+            Object.keys(attrs).forEach(function (k) { node.setAttribute(k, attrs[k]); });
+            parent.appendChild(node);
+            return node;
+        }
+        // The image's frame: its up is the dial's up
+        svg("rect", {x: "-24", y: "-30", width: "48", height: "60", rx: "3", "class": "tweakui-export-dial-frame"}, face);
+        var needle = svg("g", {"class": "tweakui-export-dial-needle theme-color-button-primary"}, face);
+        svg("path", {d: "M0,-38 L6,-8 L0,-13 L-6,-8 Z"}, needle);
+        svg("line", {x1: "0", y1: "-8", x2: "0", y2: "30"}, needle);
+        var needleN = svg("text", {x: "0", y: "-40", "text-anchor": "middle"}, needle);
+        needleN.textContent = "N";
+        var turnBox = el(doc, "input", "form-control tweakui-export-turn-box");
+        turnBox.type = "text";
+        turnBox.setAttribute("inputmode", "decimal");
+        turnBox.setAttribute("aria-label", "Turn in degrees");
+        turnBox.value = "0";
+        var degreeSign = el(doc, "span", "tweakui-export-unit", "\u00b0");
+        var northUp = button(doc, "btn-default btn-sm tweakui-export-north-up", "North Up");
+        var turnControls = el(doc, "div", "tweakui-export-turn-controls form-inline");
+        turnControls.appendChild(turnBox);
+        turnControls.appendChild(degreeSign);
+        turnControls.appendChild(northUp);
+        var turnText = el(doc, "p", "tweakui-export-hint tweakui-export-turn-text");
+        var turnSide = el(doc, "div", "tweakui-export-turn-side");
+        turnSide.appendChild(turnControls);
+        turnSide.appendChild(turnText);
+        var arrowLabel = el(doc, "label", "checkbox-inline tweakui-export-arrow");
+        var arrowBox = el(doc, "input");
+        arrowBox.type = "checkbox";
+        arrowLabel.appendChild(arrowBox);
+        arrowLabel.appendChild(doc.createTextNode(" North Arrow"));
+        turnSide.appendChild(arrowLabel);
+        turnLine.appendChild(dial);
+        turnLine.appendChild(turnSide);
+        var previewBox = el(doc, "div", "tweakui-export-preview theme-border theme-background-highlight");
+        var previewImg = el(doc, "img");
+        previewImg.alt = "Preview of the export";
+        previewImg.hidden = true;
+        var previewNote = el(doc, "span", "tweakui-export-preview-note text-muted", "Preview…");
+        previewBox.appendChild(previewImg);
+        previewBox.appendChild(previewNote);
+        turnRow.body.appendChild(turnLine);
+        turnRow.body.appendChild(previewBox);
+        form.appendChild(turnRow.row);
+
+        // Why the export can't be turned now ("" when it can): a ticked layer's format, or latitude and longitude
+        function turnBlocked() {
+            if (choices.crs === "4326") return DEGREES_REFUSAL;
+            var ids = tickedLayers();
+            for (var i = 0; i < ids.length; i++) {
+                var fmt = ids[i] === "orthophoto" ? choices.format : layers[ids[i]].format;
+                if (UNTURNED[fmt]) {
+                    return (ids.length > 1 ? layerName(ids[i]) + ": " : "") + UNTURNED[fmt] +
+                        " can't be turned: export it north up or as GeoTIFF";
+                }
+            }
+            return "";
+        }
+
+        function renderTurn(fromBox) {
+            var blocked = turnBlocked();
+            needle.setAttribute("transform", "rotate(" + (-turn) + ")");
+            dial.setAttribute("aria-valuenow", String(turn));
+            dial.setAttribute("aria-valuetext", turnSentence(turn));
+            dial.setAttribute("aria-disabled", blocked ? "true" : "false");
+            dial.setAttribute("tabindex", blocked || job ? "-1" : "0");
+            dial.classList.toggle("disabled", !!blocked);
+            turnBox.disabled = northUp.disabled = !!blocked || !!job;
+            if (!fromBox) turnBox.value = String(round(turn, 6));
+            turnText.textContent = blocked || turnSentence(turn);
+            turnText.classList.toggle("text-warning", !!blocked);
+            arrowBox.checked = !!choices.north_arrow;
+            arrowLabel.hidden = !tickedLayers().some(function (id) {
+                return ARROW_FORMATS.indexOf(id === "orthophoto" ? choices.format : layers[id].format) !== -1;
+            });
+        }
+
+        function setTurn(value, fromBox) {
+            turn = wrapTurn(value);
+            renderTurn(fromBox);
+            dryRun();
+        }
+
+        // The pointer's angle around the dial's middle, clockwise from up: where north is dragged to
+        function dragTo(e) {
+            var box = dial.getBoundingClientRect();
+            var dx = e.clientX - (box.left + box.width / 2), dy = e.clientY - (box.top + box.height / 2);
+            if (!dx && !dy) return;
+            setTurn(-Math.round(Math.atan2(dx, -dy) * 180 / Math.PI));
+        }
+
+        function showPreview(text, url) {
+            if (previewUrl && previewUrl !== url && win.URL && win.URL.revokeObjectURL) win.URL.revokeObjectURL(previewUrl);
+            previewUrl = url || null;
+            previewImg.hidden = !url;
+            if (url) previewImg.src = url;
+            else previewImg.removeAttribute("src");
+            previewNote.textContent = text || "";
+            previewNote.hidden = !text;
+            previewBox.classList.remove("tweakui-export-preview-waiting");
+        }
+
+        // The export as it will come out, asked of the server once its size is checked; a late answer is dropped
+        function askPreview(params) {
+            if (!win.URL || !win.URL.createObjectURL || !win.Blob) return;
+            var seq = ++previewSeq;
+            previewBox.classList.add("tweakui-export-preview-waiting");
+            var options = {method: "POST", credentials: "same-origin", headers: {"X-CSRFToken": ui.csrfToken(doc),
+                "Content-Type": "application/json"}, body: JSON.stringify(bodyOf(params, {preview: true}))};
+            fetchFn(endpoint(), options).then(function (res) {
+                if (res.status !== 200) return null;
+                return res.blob();
+            }).then(ui.guard(NAME, function (blob) {
+                if (seq !== previewSeq || closed) return;
+                if (blob) showPreview("", win.URL.createObjectURL(blob));
+                else showPreview("No preview for this export.");
+            }), ui.guard(NAME, function () {
+                if (seq !== previewSeq || closed) return;
+                showPreview("No preview (no answer from the server).");
+            }));
+        }
+
         // Background
         var backgroundRow = row(doc, "Background:");
         var backgrounds = {};
@@ -680,6 +853,7 @@
                 return BACKGROUND_FORMATS.indexOf(id === "orthophoto" ? choices.format : layers[id].format) !== -1;
             });
             backgrounds[choices.background === "transparent" ? "transparent" : "white"].checked = true;
+            renderTurn();
         }
 
         function setResult(text, refused) {
@@ -694,6 +868,8 @@
             if (p.error) return p;
             Object.assign(p.params, layerParams(false));
             p.params.background = choices.background;
+            if (turn && !turnBlocked()) p.params.turn = turn;
+            if (choices.north_arrow) p.params.north_arrow = true;
             return p;
         }
 
@@ -712,14 +888,18 @@
                     if (seq !== drySeq || closed) return;
                     if (!r.ok) {
                         setResult(r.data.detail || "Error " + r.status, true);
+                        previewSeq++;
+                        showPreview("No preview for this export.");
                         return;
                     }
+                    askPreview(p.params);
                     if (r.data.parts) {
-                        setResult(manyLines(r.data), false);
+                        setResult(manyLines(r.data, p.params.turn), false);
                         return;
                     }
-                    setResult(r.data.width + " x " + r.data.height + " px" + groundLine(r.data) + ", about " +
-                        size(r.data.estimated_bytes) + " before compression: " + r.data.filename + zLine([r.data]), false);
+                    setResult(r.data.width + " x " + r.data.height + " px" + groundLine(r.data) + turnedLine(p.params.turn) +
+                        ", about " + size(r.data.estimated_bytes) + " before compression: " + r.data.filename +
+                        zLine([r.data]), false);
                 }), ui.guard(NAME, function () {
                     if (seq !== drySeq || closed) return;
                     setResult("The size couldn't be checked (no answer from the server).", false);
@@ -728,19 +908,25 @@
         }
 
         // A several-task dry run's lines: each task's size, the zip, the tasks the area misses
-        function manyLines(d) {
+        function manyLines(d, turned) {
             var byLayer = tickedLayers().length > 1;
             var lines = d.parts.map(function (part) {
                 return nameOf(part.task) + (byLayer ? ", " + layerName(part.layer) : "") + ": " + part.width + " x " +
                     part.height + " px";
             });
-            lines.push("About " + size(d.estimated_bytes) + " before compression: " + d.filename + zLine(d.parts));
+            lines.push("About " + size(d.estimated_bytes) + " before compression" + turnedLine(turned) + ": " + d.filename +
+                zLine(d.parts));
             if (d.missed && d.missed.length) {
                 lines.push("Not exported: " + d.missed.map(function (m) {
                     return m.task + " (" + m.reason.charAt(0).toLowerCase() + m.reason.slice(1) + ")";
                 }).join(", "));
             }
             return lines.join("\n");
+        }
+
+        // ", turned 30°" when the export is turned
+        function turnedLine(t) {
+            return t ? ", turned " + round(t, 6) + "\u00b0" : "";
         }
 
         function layerName(id) {
@@ -816,6 +1002,8 @@
             Object.keys(modeButtons).forEach(function (m) { modeButtons[m].disabled = on; });
             PRESETS.forEach(function (k) { presetButtons[k].disabled = on; });
             backgrounds.white.disabled = backgrounds.transparent.disabled = on;
+            arrowBox.disabled = on;
+            renderTurn();
             downloadButton.disabled = on;
             downloadButton.firstChild.className = on ? "fa fa-circle-notch fa-spin" : "glyphicon glyphicon-download";
             if (!on) downloadButton.lastChild.textContent = "Download";
@@ -935,6 +1123,7 @@
 
         function removeModal() {
             closed = true;
+            showPreview("", null);
             if (modal.parentNode) modal.parentNode.removeChild(modal);
         }
 
@@ -1000,6 +1189,50 @@
                 changed();
             }));
         });
+        turnBox.addEventListener("input", ui.guard(NAME, function () {
+            var t = parseTurn(turnBox.value);
+            turnControls.classList.toggle("has-error", t === null);
+            if (t !== null) setTurn(t, true);
+        }));
+        turnBox.addEventListener("change", ui.guard(NAME, function () {
+            turnControls.classList.remove("has-error");
+            renderTurn();
+        }));
+        northUp.addEventListener("click", ui.guard(NAME, function () { setTurn(0); }));
+        arrowBox.addEventListener("change", ui.guard(NAME, function () {
+            choices.north_arrow = arrowBox.checked;
+            changed();
+        }));
+        var dragging = null;
+        dial.addEventListener("pointerdown", ui.guard(NAME, function (e) {
+            if (turnBlocked() || job) return;
+            e.preventDefault();
+            dragging = e.pointerId;
+            if (dial.setPointerCapture) dial.setPointerCapture(e.pointerId);
+            dial.focus();
+            dragTo(e);
+        }));
+        dial.addEventListener("pointermove", ui.guard(NAME, function (e) {
+            if (dragging === e.pointerId) dragTo(e);
+        }));
+        ["pointerup", "pointercancel"].forEach(function (type) {
+            dial.addEventListener(type, ui.guard(NAME, function (e) {
+                if (dragging === e.pointerId) dragging = null;
+            }));
+        });
+        dial.addEventListener("keydown", ui.guard(NAME, function (e) {
+            if (turnBlocked() || job) return;
+            var step = e.shiftKey ? 15 : 1, keys = {ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step,
+                PageUp: 15, PageDown: -15};
+            if (e.key === "Home") {
+                e.preventDefault();
+                setTurn(0);
+            } else if (keys[e.key] !== undefined) {
+                e.preventDefault();
+                // To whole degrees, then the step
+                setTurn(Math.round(turn) + keys[e.key]);
+            }
+        }));
 
         function longestDefault() {
             var native = nativeNow();
@@ -1152,7 +1385,9 @@
                 actions: actions, modeButtons: modeButtons, presetButtons: presetButtons, backgrounds: backgrounds,
                 backgroundRow: backgroundRow.row, subtitle: subtitle, unit: unit, taskBoxes: taskBoxes,
                 tasksRow: tasksRow.row, rgbHint: rgbHint, orthoTick: orthoTick, orthoHead: orthoHead,
-                formatRow: formatRow.row}, layers: layers};
+                formatRow: formatRow.row, turnRow: turnRow.row, dial: dial, needle: needle, turnBox: turnBox,
+                northUp: northUp, turnText: turnText, arrowBox: arrowBox, arrowLabel: arrowLabel, previewImg: previewImg,
+                previewNote: previewNote}, layers: layers, turn: function () { return turn; }};
     }
 
     function start(doc, win) {
@@ -1181,5 +1416,6 @@
 
     return {start: start, SELECTORS: SELECTORS, idsOf: idsOf, addEntries: addEntries, displayUnit: displayUnit,
         sizeParams: sizeParams, round: round, size: size, load: load, save: save, openDialog: openDialog,
+        parseTurn: parseTurn, wrapTurn: wrapTurn, turnSentence: turnSentence,
         LABEL: LABEL, ENTRY: ENTRY, STORE: STORE, POLL: POLL, RETRIES: RETRIES, DRY_DELAY: DRY_DELAY};
 });

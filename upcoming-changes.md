@@ -5,9 +5,9 @@
 **Up next**
 - **Advanced Map Export: a turned image** (asked in chat, 2026-12-06) — export the image turned so a chosen
   direction is up (north no longer straight up), the objects keeping their true positions; set by a turned rectangle
-  on the map or a compass dial in the Export dialog; georeferencing kept, turned; an optional north arrow. Phase 1
-  (the engine) built; phase 2 (the dial, the preview, the north arrow) planned with the user's decisions, ready to
-  build; phase 3 (the map's turned rectangle) after. See "Advanced Map Export: a turned image".
+  on the map or a compass dial in the Export dialog; georeferencing kept, turned; an optional north arrow. Phases 1
+  (the engine) and 2 (the dial, the preview, the north arrow) built; phase 3 (the map's turned rectangle) next, to be
+  planned with the user. See "Advanced Map Export: a turned image".
 
 **Then**
 - **Map speed: 3D Point Budget** — maybe later, as the user said (2026-11-09).
@@ -29,6 +29,17 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **Advanced Map Export: a turned image, phase 2 (the dial, the preview and the north arrow)** (2026-12-06) — branch
+  `turned-dial`: `ortho_export.js` (the Turn row: dial, degrees box, North Up, sentence, North Arrow, preview; greyed
+  with the server's reason; `parseTurn`, `wrapTurn`, `turnSentence`), `main.css` (WebODM's `theme-*` classes and
+  `currentColor`: its CSS variables exist only in the admin area), `export.py` (`plan`'s `north_arrow`, `preview`,
+  `make`'s north arrow drawn with Pillow on the corner window and its `preview_png`), `api.py` (`"preview": true` on
+  the export calls: a PNG, or 204); tests `TestExportArrowAndPreview` (Django), the Turn describe in
+  `__tests__/ortho_export.test.js` (Jest 529); screenshot `ortho-export-turn`, docs "Turning the image" in
+  `docs/map-2d.md`; live check `dev/export-turn-check.js`, `dev/export-check.py` with the North Arrow and previews.
+  Django 247 on 4.1.1 and 3.3.2; live on both (previews 150 to 190 ms, all 200; the turned PNG's world file and arrow
+  right). Open: `main.css`'s `var(--delete-button-bg)` error border is empty outside the admin area (from the ground
+  area phase), to fix on its own branch. See "Phase 2: the dial, the preview and the north arrow".
 - **Advanced Map Export: a turned image, phase 1 (the engine)** (2026-12-06) — branch `turned-engine`: the API's
   `turn` (`export.py` `_turn`, `_turned_grid`, `UNTURNED`; `plan`'s turned grid, name and refusals; `make`'s `warp`
   into a target made first, with gdalwarp's XSCALE/YSCALE, and `paint` north up with the turn put back after),
@@ -1306,7 +1317,7 @@ answers as decided; a turn out of range or not a number is a 400 with a sentence
 - **File name**: `-turned30` (a negative turn `-turned-30`), after the resolution:
   `TestRGB-orthophoto-area-4cm-turned30.zip`.
 
-### Phase 2: the dial, the preview and the north arrow (planned 2026-12-06)
+### Phase 2: the dial, the preview and the north arrow (planned 2026-12-06) — done
 
 The Export dialog (opened from a task's Download Assets menu, or from the 2D map's Export panel with an area) gains a
 **Turn:** row after Format, before Background: a compass dial, a degrees box, a North Up button, a sentence, a
@@ -1334,10 +1345,12 @@ preview and a North Arrow checkbox. Builds on phase 1's `turn`.
   turned: export it north up or as GeoTIFF", naming the layer when several are ticked), the turn kept for when it
   can be again.
 - **The size check's line** gets ", turned 30°"; the request sends `turn` (absent at 0) and `north_arrow`.
-- **The preview**: a new API call beside the dry run, `POST .../export/<project>/<task>/preview` and
-  `.../export/<project>/preview` (several tasks), the same body: the server plans as for the dry run, then warps the
+- **The preview**: the dry run's own calls, `POST .../export/<project>/<task>` and `.../export/<project>` (several
+  tasks), with `"preview": true` in the body (built so: a `.../preview` URL would collide with the
+  `export/<project>/<task>` route); the server plans as for the dry run, then warps the
   first ticked layer of every ticked task into one target at the preview's size on the export's grid, turned or
-  not (gdalwarp picks the overviews: 40 to 70 ms for TestRGB, measured 2026-12-06), paints an elevation or Plant
+  not (gdalwarp picks the overviews: 40 to 70 ms for TestRGB, measured 2026-12-06; the whole request 150 to 190 ms
+  as built, polling the tool every 20 ms; XSCALE/YSCALE, which mis-sharpen with overviews, only at full size), paints an elevation or Plant
   Health layer as the export would (`export_raster`, on the small file), cut to the area, and answers a PNG. In the
   web request, not the worker: it is small and bounded (see the failure list). The dialog shows it in a box beside
   the dial, the last answer kept until the next arrives; none (a short note) when the preview can't be made.

@@ -5,6 +5,7 @@ Storage and Performance.
 """
 import errno
 import inspect
+import io
 import json
 import math
 import os
@@ -2530,6 +2531,28 @@ class ExportTestCase(TweakUITestCase):
         """The orthophoto's point at a fraction of its width and height, in its CRS (UTM 15N)"""
         return self.gt[0] + fx * 212 * self.gt[1], self.gt[3] + fy * 212 * self.gt[5]
 
+    def compare(self, path, step=5):
+        """Each sampled opaque pixel of a turned RGBA export against the orthophoto's pixel under its centre, and
+        against the one under it if the file were read north up: (median difference turned, north up, count)"""
+        from osgeo import gdal
+        src = gdal.Open(self.raster)
+        source = src.ReadAsArray().astype(np.float64)
+        ds = gdal.Open(path)
+        out = ds.ReadAsArray().astype(np.float64)
+        gt = ds.GetGeoTransform()
+        res = math.hypot(gt[1], gt[4])
+        turned, north = [], []
+        for row in range(0, ds.RasterYSize, step):
+            for col in range(0, ds.RasterXSize, step):
+                if out[3, row, col] < 255:
+                    continue
+                for (x, y), into in ((turned_centre(gt, col, row), turned),
+                                     ((gt[0] + (col + 0.5) * res, gt[3] - (row + 0.5) * res), north)):
+                    sc, sr = int((x - self.gt[0]) / self.gt[1]), int((y - self.gt[3]) / self.gt[5])
+                    if 0 <= sc < 212 and 0 <= sr < 212 and source[3, sr, sc] == 255:
+                        into.append(np.abs(out[:3, row, col] - source[:3, sr, sc]).mean())
+        return float(np.median(turned)), float(np.median(north)) if north else 255.0, len(turned)
+
     def polygon(self, *fractions):
         ring = [self.lonlat(fx, fy) for fx, fy in fractions]
         return {"type": "Polygon", "coordinates": [ring + [ring[0]]]}
@@ -3142,28 +3165,6 @@ class TestTurnedExport(ExportTestCase):
     """Advanced Map Export turned (export.py's turn): the image's up a bearing from grid north, on a turned grid of
     square pixels, its georeferencing carrying the turn; the formats that can't hold one refuse it"""
 
-    def compare(self, path, step=5):
-        """Each sampled opaque pixel of a turned RGBA export against the orthophoto's pixel under its centre, and
-        against the one under it if the file were read north up: (median difference turned, north up, count)"""
-        from osgeo import gdal
-        src = gdal.Open(self.raster)
-        source = src.ReadAsArray().astype(np.float64)
-        ds = gdal.Open(path)
-        out = ds.ReadAsArray().astype(np.float64)
-        gt = ds.GetGeoTransform()
-        res = math.hypot(gt[1], gt[4])
-        turned, north = [], []
-        for row in range(0, ds.RasterYSize, step):
-            for col in range(0, ds.RasterXSize, step):
-                if out[3, row, col] < 255:
-                    continue
-                for (x, y), into in ((turned_centre(gt, col, row), turned),
-                                     ((gt[0] + (col + 0.5) * res, gt[3] - (row + 0.5) * res), north)):
-                    sc, sr = int((x - self.gt[0]) / self.gt[1]), int((y - self.gt[3]) / self.gt[5])
-                    if 0 <= sc < 212 and 0 <= sr < 212 and source[3, sr, sc] == 255:
-                        into.append(np.abs(out[:3, row, col] - source[:3, sr, sc]).mean())
-        return float(np.median(turned)), float(np.median(north)) if north else 255.0, len(turned)
-
     def test_a_turned_plan_is_a_grid_of_square_pixels_turned_by_it_around_the_area_and_named_turned(self):
         area = self.rectangle(0.2, 0.2, 0.6, 0.5)
         p = self.plan({"area": area, "resolution": 1, "turn": 30})
@@ -3277,6 +3278,140 @@ class TestTurnedExport(ExportTestCase):
             p, result = self.make({"turn": 30, "format": "gtiff-raw", "scale": 2})
         self.assertIn("The turned file couldn't be made", result.get("error", ""), result)
         self.assertFalse(os.path.exists(p["job"]["folder"]))
+
+
+class TestExportArrowAndPreview(ExportTestCase):
+    """Advanced Map Export's north arrow (drawn in an image's top right corner, turned with it) and preview
+    (export.preview: a small PNG of the export as it will come out, in the web request, bounded)"""
+
+    def arrow_pixels(self, data, turn=0):
+        """The pixels the north arrow changed in a GeoTIFF (CAD): the same export without it compared"""
+        from osgeo import gdal
+        _p, plain = self.make(dict(data, turn=turn))
+        _p, marked = self.make(dict(data, turn=turn, north_arrow=True))
+        a, b = gdal.Open(plain["file"]).ReadAsArray(), gdal.Open(marked["file"]).ReadAsArray()
+        return a, b, np.nonzero(np.any(a != b, axis=0))
+
+    def test_the_north_arrow_is_drawn_in_the_top_right_corner_only(self):
+        a, b, (rows, cols) = self.arrow_pixels({"format": "gtiff-cad", "scale": 2})
+        height, width = a.shape[1:]
+        # About 8% of the shorter side, 16 px at least, a third of that from the corner
+        size = max(16, round(min(width, height) * 0.08))
+        self.assertGreater(len(rows), 20)
+        self.assertLessEqual(rows.max(), size * 1.3 + size + 1)
+        self.assertGreaterEqual(cols.min(), width - size * 1.3 - size - 1)
+        # Black and white in it
+        changed = b[:, rows, cols]
+        self.assertTrue((changed.max(axis=0) < 40).any() and (changed.min(axis=0) > 215).any())
+
+    def test_the_north_arrow_turns_with_the_image(self):
+        def kite(turn):
+            # The black pixels' middle against the arrow's box's middle: the kite lies on its south side
+            _a, b, (rows, cols) = self.arrow_pixels({"format": "gtiff-cad", "scale": 2}, turn)
+            black = b[:3, rows, cols].max(axis=0) < 40
+            return cols[black].mean() - (cols.min() + cols.max()) / 2.0, rows[black].mean() - (rows.min() + rows.max()) / 2.0
+        dx, dy = kite(0)
+        self.assertGreater(dy, abs(dx))
+        dx, dy = kite(90)
+        # North to the left: the kite's south to the right
+        self.assertGreater(dx, abs(dy))
+
+    def test_the_north_arrow_is_in_pngs_transparent_too_but_never_in_values(self):
+        from osgeo import gdal
+
+        def corner(arrow):
+            # A triangle in the bottom left: the top right corner is outside it, transparent
+            triangle = self.polygon((0.1, 0.9), (0.1, 0.2), (0.8, 0.9))
+            _p, result = self.make({"format": "png", "background": "transparent", "scale": 2, "north_arrow": arrow,
+                                    "area": triangle})
+            png = next(path for name, path in self.unzip(result).items() if name.endswith(".png"))
+            ds = gdal.Open(png)
+            size = max(16, round(min(ds.RasterXSize, ds.RasterYSize) * 0.08))
+            return ds.GetRasterBand(4).ReadAsArray()[:size * 2, ds.RasterXSize - size * 2:]
+        self.assertEqual(corner(False).max(), 0)
+        # The arrow is opaque there
+        self.assertEqual(corner(True).max(), 255)
+        for data in ({"format": "gtiff-raw"}, {"format": "kmz"}):
+            self.assertFalse(self.plan(dict(data, north_arrow=True))["job"]["north_arrow"], data)
+        self.assertTrue(self.plan({"format": "jpg", "north_arrow": True})["job"]["north_arrow"])
+        res = self.post({"north_arrow": "yes", "dry_run": True})
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(res.json()["detail"], "North Arrow must be true or false")
+
+    def preview(self, data, client=None):
+        res = self.post(dict(data, preview=True), client)
+        return res
+
+    def as_tiff(self, png, p):
+        """A preview's PNG as a GeoTIFF on its grid (export._preview_grid), to compare with the orthophoto"""
+        from osgeo import gdal
+        from PIL import Image
+        rgba = np.asarray(Image.open(io.BytesIO(png)).convert("RGBA"))
+        grid = export._preview_grid(p["job"].get("parts") or [p["job"]])
+        path = os.path.join(self.tmp, "preview.tif")
+        ds = gdal.GetDriverByName("GTiff").Create(path, rgba.shape[1], rgba.shape[0], 4, gdal.GDT_Byte)
+        ds.SetGeoTransform(grid["gt"])
+        for i in range(4):
+            ds.GetRasterBand(i + 1).WriteArray(rgba[:, :, i])
+        ds = None
+        return path
+
+    def test_a_preview_is_a_small_png_of_the_export_turned_or_not(self):
+        from PIL import Image
+        for turn in (0, 30):
+            data = {"turn": turn, "format": "png", "scale": 2}
+            res = self.preview(data)
+            self.assertEqual(res.status_code, status.HTTP_200_OK, res.content[:200])
+            self.assertEqual(res["Content-Type"], "image/png")
+            self.assertEqual(res["Cache-Control"], "no-store")
+            img = Image.open(io.BytesIO(res.content))
+            self.assertEqual(max(img.size), export.PREVIEW_SIZE)
+            turned, north, count = self.compare(self.as_tiff(res.content, self.plan(data)), step=4)
+            self.assertGreater(count, 300)
+            self.assertLess(turned, 20, turn)
+            if turn:
+                self.assertGreater(north, turned * 2)
+        self.assertEqual([n for n in os.listdir(self.tmp) if n.startswith("tweakui-preview")], [])
+
+    def test_a_preview_has_the_north_arrow_when_the_export_will(self):
+        from PIL import Image
+        plain = np.asarray(Image.open(io.BytesIO(self.preview({"format": "png"}).content)))
+        marked = np.asarray(Image.open(io.BytesIO(self.preview({"format": "png", "north_arrow": True}).content)))
+        rows, cols = np.nonzero(np.any(plain != marked, axis=2))
+        self.assertGreater(len(rows), 10)
+        self.assertLess(rows.max(), 60)
+        self.assertGreater(cols.min(), marked.shape[1] - 60)
+        raw = np.asarray(Image.open(io.BytesIO(self.preview({"format": "gtiff-raw", "north_arrow": True}).content)))
+        self.assertTrue(np.array_equal(raw, plain))
+
+    def test_no_preview_is_a_204_without_red_green_and_blue_or_on_a_large_layer_without_overviews(self):
+        with mock.patch.object(export, "_rgb_bands", return_value=None):
+            self.assertEqual(self.preview({"format": "gtiff-raw"}).status_code, status.HTTP_204_NO_CONTENT)
+        # The fixture has no overviews: as a large layer, a preview 13 times coarser (16 px of 212) would read it whole
+        with mock.patch.object(export, "PREVIEW_PLAIN", 100), mock.patch.object(export, "PREVIEW_SIZE", 16):
+            self.assertEqual(self.preview({"format": "png"}).status_code, status.HTTP_204_NO_CONTENT)
+            # A small area's preview is near full size: read anyway
+            self.assertEqual(self.preview({"area": self.rectangle(0.4, 0.4, 0.5, 0.5)}).status_code, status.HTTP_200_OK)
+        # A refused export is refused as its dry run is
+        self.assertEqual(self.preview({"format": "kmz", "turn": 5}).status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_a_hung_gdalwarp_is_stopped_at_the_previews_deadline_and_its_folder_removed(self):
+        folder, log = self.fake_tools(gdalwarp="echo $$ > PIDFILE; exec sleep 60",
+                                      gdal_translate='exec %s "$@"' % shutil.which("gdal_translate"))
+        started = time.time()
+        with mock.patch.object(export, "PREVIEW_DEADLINE", 1):
+            res = self.preview({"format": "png", "scale": 2})
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertLess(time.time() - started, 8)
+        self.assertGone(os.path.join(folder, "pid"))
+        self.assertIn("gdalwarp", self.ran(log))
+        self.assertEqual([n for n in os.listdir(self.tmp) if n.startswith("tweakui-preview")], [])
+
+    def test_an_unexpected_failure_or_a_full_disk_is_a_204_with_its_folder_removed(self):
+        for error in (RuntimeError("broken"), OSError(errno.ENOSPC, "No space left on device")):
+            with mock.patch("numpy.clip", side_effect=error):
+                self.assertEqual(self.preview({"format": "png", "scale": 2}).status_code, status.HTTP_204_NO_CONTENT)
+            self.assertEqual([n for n in os.listdir(self.tmp) if n.startswith("tweakui-preview")], [])
 
 
 class TestOrthophotoExportSeveral(ExportTestCase):
@@ -3420,6 +3555,18 @@ class TestOrthophotoExportSeveral(ExportTestCase):
         got = gdal.Open(files["Field-8-orthophoto-area-1m-turned30.tif"]).GetGeoTransform()
         for x, y in zip(got, b):
             self.assertAlmostEqual(x, y, places=6)
+
+    def test_a_preview_of_several_tasks_lays_them_on_one_grid(self):
+        from PIL import Image
+        res = self.post_many({"tasks": [str(self.task.id), str(self.second.id)], "scale": 2, "format": "png",
+                              "preview": True})
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content[:200])
+        img = np.asarray(Image.open(io.BytesIO(res.content)).convert("RGBA"))
+        # Field 8 reaches 30 m past Field 7's east edge: 136 x 106 m
+        self.assertEqual(img.shape[1], export.PREVIEW_SIZE)
+        self.assertAlmostEqual(img.shape[0] / img.shape[1], 106 / 136.0, delta=0.02)
+        # Field 8's part of it (the right) is there too
+        self.assertGreater((img[:, -20:, 3] > 0).mean(), 0.3)
 
     def test_a_turned_refusal_names_its_task_and_layer(self):
         res = self.post_many({"tasks": [str(self.task.id)], "format": "kmz", "turn": 30, "dry_run": True})
@@ -3573,6 +3720,17 @@ class TestMapExportLayers(ExportTestCase):
             res = self.post({"layer": "dsm", "format": fmt, "turn": 5, "dry_run": True})
             self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
             self.assertEqual(res.json()["detail"], sentence + ": export it north up or as GeoTIFF")
+
+    def test_a_preview_of_the_surface_model_is_painted_even_for_its_values(self):
+        from PIL import Image
+        for fmt in ("gtiff-raw", "png"):
+            res = self.post({"layer": "dsm", "format": fmt, "turn": 20, "preview": True})
+            self.assertEqual(res.status_code, status.HTTP_200_OK, res.content[:200])
+            img = np.asarray(Image.open(io.BytesIO(res.content)).convert("RGBA")).astype(float)
+            opaque = img[:, :, 3] == 255
+            self.assertGreater(opaque.mean(), 0.3)
+            # Coloured (Viridis), not grey
+            self.assertGreater(np.abs(img[:, :, 0] - img[:, :, 2])[opaque].mean(), 20, fmt)
 
     def test_in_a_crs_in_feet_the_elevations_are_in_feet(self):
         p, result = self.make({"layer": "dsm", "format": "gtiff-raw", "epsg": 2232, "scale": 2})

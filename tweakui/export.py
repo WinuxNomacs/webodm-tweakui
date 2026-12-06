@@ -20,6 +20,7 @@ overlay too. Its georeferencing carries the turn (GeoTIFF's ModelTransformation 
 ASCII Grid, XYZ and KMZ can't hold one and refuse it.
 """
 import json
+import logging
 import math
 import os
 import re
@@ -82,6 +83,14 @@ PIXELS_PER_SECOND = 250000
 # How long the Export dialog waits on a job beyond its deadline (the worker's queue) before it gives up on it (a
 # restarted worker loses a job, and WebODM's check then never says it's ready)
 QUEUE_ALLOWANCE = 300
+# The formats a north arrow is drawn in: images (not GeoTIFF (Raw), the values, nor KMZ, draped on Google Earth)
+ARROW_FORMATS = ("gtiff-cad", "jpg", "png")
+# The preview's longer side, in pixels; how long it may take, in seconds; a layer larger than PREVIEW_PLAIN px a side
+# whose overviews are more than PREVIEW_OVERVIEW times finer than the preview isn't previewed (it would be read whole)
+PREVIEW_SIZE = 256
+PREVIEW_DEADLINE = 10
+PREVIEW_PLAIN = 4000
+PREVIEW_OVERVIEW = 4
 # The formats that can't be turned (an ASCII Grid's header is north up, XYZ points have no up, Google Earth shows a
 # KMZ north up), as a sentence names them
 UNTURNED = {"asc": "An ASCII Grid", "xyz": "XYZ points", "kmz": "A KMZ"}
@@ -600,6 +609,11 @@ def plan(task, data, grid=None):
         raise ExportError("Background must be white or transparent")
     if fmt == "jpg":
         background = "white"
+    north_arrow = data.get("north_arrow")
+    if north_arrow is None:
+        north_arrow = False
+    if not isinstance(north_arrow, bool):
+        raise ExportError("North Arrow must be true or false")
 
     bands = _bands(ds)
     rgb = _rgb_bands(bands)
@@ -738,8 +752,11 @@ def plan(task, data, grid=None):
                 if shape.TransformTo(dst_srs) != 0:
                     raise ExportError("The %s can't be carried into EPSG:%s" % (what, epsg))
         turned = _turned_grid(shape, turn, res)
-        # The resampling's scale, which gdalwarp would take from the boxes (a turned pixel's is wider) and blur
-        turned["scale"] = [native / res, native_y / res]
+        if full_size:
+            # The resampling's scale, which gdalwarp would take from the boxes (a turned pixel's is wider) and blur.
+            # Only at full size: a smaller export reads an overview, which the scale (of the full-size pixel) would
+            # misjudge, and averaging takes no scale
+            turned["scale"] = [native / res, native_y / res]
     if grid is not None:
         origin = tuple(grid["origin"]) if grid["origin"] else None
     elif rect_box is not None:
@@ -826,6 +843,13 @@ def plan(task, data, grid=None):
         "predictor": 3 if float_type or layer != "orthophoto" else 2,
         "zip": zipped, "deadline": deadline, "task": str(task.id), "layer": layer, "what": what, "paint": paint,
         "z_factor": z_factor, "z_unit": z_unit, "nodata": NODATA,
+        "turn": turn, "north_arrow": north_arrow and fmt in ARROW_FORMATS,
+        # What preview() needs whatever the format: the orthophoto's red, green and blue, a layer's colours, the
+        # full-size pixel
+        "preview_of": {"rgb_bands": rgb if layer == "orthophoto" else None,
+                    "paint": paint if paint is not None or layer == "orthophoto"
+                    else _paint(task, data, layer, ds.RasterCount),
+                    "native": [native, native_y]},
     }
     crs = _crs(dst_srs)
     out_grid = {"srs": dst_srs.ExportToWkt(), "res": res, "res_y": res_y, "origin": list(origin) if origin else None,
@@ -1013,6 +1037,90 @@ def start(task, p):
             "deadline": p["job"]["deadline"] + QUEUE_ALLOWANCE}
 
 
+def _grid_of(part):
+    """A job part's pixel grid: (GDAL geotransform, width, height), turned or north up"""
+    if part.get("turned"):
+        t = part["turned"]
+        return t["gt"], t["width"], t["height"]
+    te, (res, res_y) = part["te"], part["tr"]
+    return [te[0], res, 0.0, te[3], 0.0, -res_y], round((te[2] - te[0]) / res), round((te[3] - te[1]) / res_y)
+
+
+def _preview_grid(parts):
+    """One grid over every part's (they share a CRS and a turn), PREVIEW_SIZE px on its longer side:
+    {gt, width, height, res}"""
+    gt0 = _grid_of(parts[0])[0]
+    r = (gt0[1], gt0[4])
+    d = (gt0[2], gt0[5])
+    rn, dn = math.hypot(*r), math.hypot(*d)
+    r, d = (r[0] / rn, r[1] / rn), (d[0] / dn, d[1] / dn)
+    us, vs = [], []
+    for part in parts:
+        gt, width, height = _grid_of(part)
+        u, v = gt[0] * r[0] + gt[3] * r[1], gt[0] * d[0] + gt[3] * d[1]
+        us += [u, u + width * math.hypot(gt[1], gt[4])]
+        vs += [v, v + height * math.hypot(gt[2], gt[5])]
+    span_u, span_v = max(us) - min(us), max(vs) - min(vs)
+    res = max(span_u, span_v) / PREVIEW_SIZE
+    x0, y0 = min(us) * r[0] + min(vs) * d[0], min(us) * r[1] + min(vs) * d[1]
+    return {"gt": [x0, res * r[0], res * d[0], y0, res * r[1], res * d[1]], "res": res,
+            "width": max(1, math.ceil(span_u / res - 1e-6)), "height": max(1, math.ceil(span_v / res - 1e-6))}
+
+
+def _too_large(path, res, native):
+    """Whether a layer would be read whole for a preview at res: large, with no overview near the preview's size"""
+    ds = gdal.Open(path)
+    if ds is None:
+        return True
+    longest = max(ds.RasterXSize, ds.RasterYSize)
+    factor = res / native
+    if longest <= PREVIEW_PLAIN or factor <= PREVIEW_OVERVIEW:
+        return False
+    band = ds.GetRasterBand(1)
+    coarsest = max([ds.RasterXSize / float(band.GetOverview(i).XSize) for i in range(band.GetOverviewCount())] or [1])
+    return coarsest * PREVIEW_OVERVIEW < factor
+
+
+def preview(p):
+    """A small PNG of an export as it will come out (plan's or plan_many's), turned and cut, its first layer of every
+    task laid together, the north arrow when asked: the PNG's bytes, or None when it can't be made (an orthophoto
+    without red, green and blue, a large layer without overviews, a failure or the deadline). In the web request:
+    make() on a job PREVIEW_SIZE px across, which stops its GDAL runs at PREVIEW_DEADLINE"""
+    log = logging.getLogger("app.logger")
+    parts = p["job"].get("parts") or [p["job"]]
+    parts = [part for part in parts if part["layer"] == parts[0]["layer"]]
+    if any(part["layer"] == "orthophoto" and not part["preview_of"]["rgb_bands"] for part in parts):
+        return None
+    grid = _preview_grid(parts)
+    res = grid["res"]
+    small = []
+    for part in parts:
+        native = part["preview_of"]["native"][0]
+        if _too_large(part["source"], res, native):
+            return None
+        small.append(dict(part, name="part", format="gtiff-cad", background="transparent", te=None, tr=[res, res],
+                          turned={"gt": grid["gt"], "width": grid["width"], "height": grid["height"]},
+                          resampling="average" if res >= native else "bilinear", north_arrow=False, zip=False,
+                          rgb_bands=part["preview_of"]["rgb_bands"], paint=part["preview_of"]["paint"], boundary=None))
+    folder = os.path.join(tmp_folder(), "tweakui-preview-%s" % uuid.uuid4().hex)
+    job = {"folder": folder, "name": "preview", "zip": False, "deadline": PREVIEW_DEADLINE, "grace": 2, "poll": 0.02,
+           "parts": small,
+           "preview": True, "north_arrow": parts[0].get("north_arrow"), "turn": parts[0].get("turn") or 0.0,
+           "boundary": None, "srs": parts[0]["srs"], "missed": None}
+    try:
+        result = make(job)
+        if "file" not in result:
+            log.warning("TweakUI preview: %s", result.get("error"))
+            return None
+        with open(result["file"], "rb") as f:
+            return f.read()
+    except Exception:
+        log.exception("TweakUI preview")
+        return None
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def make(job, progress_callback=None, should_cancel=None):
     """The export, on WebODM's worker: the GDAL tools and rasterio in a folder of MEDIA_TMP; answers {'file': path},
     or {'error': sentence} with the folder removed. Self-contained: run_function_async sends this function's source
@@ -1021,6 +1129,7 @@ def make(job, progress_callback=None, should_cancel=None):
     import errno
     import json
     import logging
+    import math
     import os
     import re
     import shutil
@@ -1115,7 +1224,7 @@ def make(job, progress_callback=None, should_cancel=None):
                 found = re.findall(rb"(\d+)(?:\.\.\.| - done)", b"".join(out[-8:]))
                 if found:
                     progress(status, start + span * min(int(found[-1]), 100) / 100.0)
-                time.sleep(0.25)
+                time.sleep(job.get("poll", 0.25))
         except BaseException:
             stop(proc)
             raise
@@ -1126,6 +1235,90 @@ def make(job, progress_callback=None, should_cancel=None):
             lines = [line.strip() for line in b"".join(err).decode("utf-8", "replace").splitlines() if line.strip()]
             detail = " ".join(lines[-3:]) or "no message"
             raise ToolFailed("%s failed (exit code %s): %s" % (os.path.basename(args[0]), proc.returncode, detail))
+
+    def arrow_patch(size, turn):
+        """A north arrow, size px square, as RGBA (size, size, 4) uint8: a black kite with a white outline and an
+        upright N beyond its tip, pointing to grid north on an image whose up is turn degrees east of it (north is
+        turn degrees anticlockwise from up). Drawn four times larger and shrunk, for smooth edges"""
+        from PIL import Image, ImageDraw
+        big = size * 4
+        t = math.radians(turn)
+
+        def at(x, y):
+            # A point of the arrow pointing up (x right, y down, in shares of its size from the middle), turned
+            return (big * (0.5 + x * math.cos(t) + y * math.sin(t)), big * (0.5 - x * math.sin(t) + y * math.cos(t)))
+
+        img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        draw.polygon([at(0, -0.18), at(0.16, 0.45), at(0, 0.3), at(-0.16, 0.45)], fill=(0, 0, 0, 255),
+                     outline=(255, 255, 255, 255), width=max(1, round(big * 0.035)))
+        cx, cy = at(0, -0.34)
+        w, h = big * 0.075, big * 0.1
+        letter = [(cx - w, cy + h), (cx - w, cy - h), (cx + w, cy + h), (cx + w, cy - h)]
+        draw.line(letter, fill=(255, 255, 255, 255), width=max(2, round(big * 0.085)), joint="curve")
+        draw.line(letter, fill=(0, 0, 0, 255), width=max(1, round(big * 0.04)), joint="curve")
+        return np.asarray(img.resize((size, size), Image.LANCZOS))
+
+    def arrow_size(width, height):
+        """A north arrow's size and its margin from the corner, for an image: about 8% of its shorter side"""
+        size = int(min(max(round(min(width, height) * 0.08), 16), 512))
+        return size, max(2, round(size * 0.3))
+
+    def arrow_on(data, turn):
+        """The north arrow laid on an image's (count, height, width) uint8 bands, in its top right corner. Changes
+        data"""
+        arrow_at(data, *arrow_size(data.shape[2], data.shape[1]), turn=turn)
+
+    def north_arrow_on(path, turn):
+        """The north arrow drawn on an image file (red, green, blue and maybe alpha): only its corner read and written"""
+        with rasterio.open(path, "r+") as dst:
+            size, margin = arrow_size(dst.width, dst.height)
+            span = size + margin * 2
+            window = Window(max(dst.width - span, 0), 0, min(span, dst.width), min(span, dst.height))
+            corner = dst.read(window=window)
+            # The arrow placed as on the whole image: its size from the image, the corner padded to it
+            full = np.zeros((corner.shape[0], span, span), np.uint8)
+            full[:, :corner.shape[1], span - corner.shape[2]:] = corner
+            if size + margin <= min(dst.width, dst.height):
+                arrow_at(full, size, margin, turn)
+            dst.write(full[:, :corner.shape[1], span - corner.shape[2]:], window=window)
+
+    def arrow_at(data, size, margin, turn):
+        """The arrow laid on bands (count, height, width), size px square, margin px from their top right corner:
+        opaque on a transparent background too. Nothing on an image too small for it"""
+        if size + margin > min(data.shape[1], data.shape[2]):
+            return
+        patch = arrow_patch(size, turn).astype(np.float32)
+        alpha = patch[:, :, 3] / 255.0
+        width = data.shape[2]
+        rows, cols = slice(margin, margin + size), slice(width - margin - size, width - margin)
+        for i in range(3):
+            band = data[i, rows, cols].astype(np.float32)
+            data[i, rows, cols] = np.clip(band * (1 - alpha) + patch[:, :, i] * alpha + 0.5, 0, 255).astype(np.uint8)
+        if data.shape[0] > 3:
+            data[3, rows, cols] = np.maximum(data[3, rows, cols], (alpha * 255 + 0.5).astype(np.uint8))
+
+    def preview_png(images, target):
+        """A preview's parts (RGBA files on one grid) laid over each other in order, the north arrow on top when
+        asked, as a PNG"""
+        from PIL import Image
+        out = None
+        for image in images:
+            with rasterio.open(image) as src:
+                data = src.read().astype(np.float32)
+            if data.shape[0] < 4:
+                data = np.concatenate([data[:3], np.full((1,) + data.shape[1:], 255, np.float32)])
+            a = data[3] / 255.0
+            if out is None:
+                out = np.zeros_like(data)
+            under = out[3] / 255.0
+            for i in range(3):
+                out[i] = data[i] * a + out[i] * (1 - a)
+            out[3] = (a + under * (1 - a)) * 255.0
+        rgba = np.clip(out + 0.5, 0, 255).astype(np.uint8)
+        if job.get("north_arrow"):
+            arrow_on(rgba, job.get("turn") or 0.0)
+        Image.fromarray(np.moveaxis(rgba, 0, -1), "RGBA").save(target)
 
     def composite(warped, target, transparent, cad, start, span, solid=False):
         """The warped RGBA laid on white (RGB), or kept RGBA (transparent), window by window. solid: the alpha is
@@ -1179,8 +1372,9 @@ def make(job, progress_callback=None, should_cancel=None):
         if turned:
             # Into a target made first on the turned grid (warp), what is outside the layer left as nodata
             common = ["-r", part["resampling"], "-wo", "NUM_THREADS=ALL_CPUS", "-wo", "INIT_DEST=NO_DATA",
-                      "-wo", "XSCALE=%.12g" % turned["scale"][0], "-wo", "YSCALE=%.12g" % turned["scale"][1],
                       "--config", "GDAL_CACHEMAX", "25%"]
+            if turned.get("scale"):
+                common[4:4] = ["-wo", "XSCALE=%.12g" % turned["scale"][0], "-wo", "YSCALE=%.12g" % turned["scale"][1]]
         else:
             te = part["te"]
             common = ["-overwrite", "-t_srs", "srs.wkt", "-te"] + ["%.12g" % v for v in te] + [
@@ -1240,6 +1434,9 @@ def make(job, progress_callback=None, should_cancel=None):
             composite(os.path.join(where, rgba), os.path.join(where, image), transparent, cad,
                       *at(begin, rest * 0.65), solid=solid)
             os.remove(os.path.join(where, rgba))
+            if part.get("north_arrow"):
+                check()
+                north_arrow_on(os.path.join(where, image), part.get("turn") or 0.0)
             if cad:
                 return [image]
             if fmt in ("jpg", "png"):
@@ -1411,7 +1608,10 @@ def make(job, progress_callback=None, should_cancel=None):
             out.append((os.path.join(folder, "not-exported.txt"), "not-exported.txt"))
 
         check()
-        if job["zip"]:
+        if job.get("preview"):
+            result = os.path.join(folder, "preview.png")
+            preview_png([path for path, _name in out], result)
+        elif job["zip"]:
             result = os.path.join(folder, job["name"] + ".zip")
             with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
                 for path, arcname in out:

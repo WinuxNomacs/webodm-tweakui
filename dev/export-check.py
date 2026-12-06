@@ -4,8 +4,9 @@
 
 Turns the setting on for the account (and back as it was afterwards), and for each task with an orthophoto (or the
 one given) runs a dry run, the unchanged case and exports in every format, whole and for an area and a circle, in
-another CRS, at full size and 8x, turned (and a KMZ refusing a turn), and one cancelled; each runs on WebODM's worker, is polled through /api/workers/
-and downloaded to OUTDIR. Look at the files with dev/export-inspect.py. The `live-check` skill has the steps."""
+another CRS, at full size and 8x, turned (and a KMZ refusing a turn), with the North Arrow, and one cancelled; each runs
+on WebODM's worker, is polled through /api/workers/ and downloaded to OUTDIR. The previews (turned, north up, with
+the North Arrow) are saved to OUTDIR as preview-*.png. Look at the files with dev/export-inspect.py. The `live-check` skill has the steps."""
 import http.cookiejar
 import json
 import math
@@ -136,6 +137,17 @@ try:
         run(project, task, "raw-turned30-2x", {"scale": 2, "format": "gtiff-raw", "turn": 30})
         run(project, task, "cad-turned30-4x", {"scale": 4, "format": "gtiff-cad", "turn": 30})
         run(project, task, "png-area-turned-45", {"area": area, "format": "png", "turn": -45})
+        run(project, task, "png-turned30-arrow-4x", {"scale": 4, "format": "png", "turn": 30, "north_arrow": True})
+        run(project, task, "jpg-area-arrow", {"area": area, "format": "jpg", "north_arrow": True})
+        print("  north_arrow not a bool:", call("POST", url, {"format": "png", "north_arrow": "yes", "dry_run": True}))
+        for name, body in (("north-up", {"format": "png"}), ("turned30-arrow", {"format": "png", "turn": 30, "north_arrow": True}),
+                           ("area-turned-45", {"area": area, "format": "png", "turn": -45})):
+            started = time.time()
+            status, png = call("POST", url, {**body, "preview": True}, raw=True)
+            print(f"  preview {name}: {status}, {len(png or b'')} bytes, {time.time() - started:.2f} s")
+            if status == 200:
+                with open(os.path.join(out, f"preview-{task[:8]}-{name}.png"), "wb") as f:
+                    f.write(png)
         print("  kmz turned:", call("POST", url, {"format": "kmz", "turn": 30, "dry_run": True}))
         if "dsm.tif" in t["available_assets"]:
             run(project, task, "dsm-png-turned30-4x", {"layer": "dsm", "format": "png", "scale": 4, "turn": 30})

@@ -314,6 +314,8 @@ const SHOTS = [
             await s.page.click(".expanded-panel .asset-download-buttons .dropdown-toggle");
             await s.page.click('.expanded-panel .tweakui-ortho-export-entry[data-layer="orthophoto"] a');
             await s.page.waitForSelector(".tweakui-export .tweakui-export-result:has-text('before compression')", {timeout: 15000});
+            // A window tall enough for the whole dialog, its size line too (the next shot sets it back)
+            await s.page.setViewportSize({width: WIDTH, height: 1250});
             await s.page.waitForTimeout(600);
             return ".tweakui-export .modal-dialog";
         },
@@ -334,7 +336,7 @@ const SHOTS = [
             await s.page.selectOption(".tweakui-export select[aria-label='Surface Model format']", "png");
             await s.page.waitForSelector(".tweakui-export .tweakui-export-result:has-text('Surface Model:')", {timeout: 15000});
             // A window tall enough for the whole dialog, its size lines too (the next shot sets it back)
-            await s.page.setViewportSize({width: WIDTH, height: 1200});
+            await s.page.setViewportSize({width: WIDTH, height: 1400});
             await s.page.waitForTimeout(600);
             return ".tweakui-export .modal-dialog";
         },
@@ -356,6 +358,35 @@ const SHOTS = [
             await s.page.mouse.move(box.x + 5, box.y + 5);
             await s.page.waitForTimeout(800);
             return "page";
+        },
+    },
+    {
+        // The Export dialog from the 2D map's rectangle, turned 30° as a PNG with the North Arrow: the dial, its
+        // sentence and the server's preview (a dry run and a preview: nothing is exported)
+        name: "ortho-export-turn", settings: {ortho_export: true},
+        async run(s) {
+            await s.openMap();
+            await s.page.click(".tweakui-ex-button");
+            await s.page.click('.tweakui-ex-panel [data-kind="rectangle"]');
+            const box = await s.page.locator(".leaflet-container").first().boundingBox();
+            const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+            await s.page.mouse.move(cx - 150, cy - 100);
+            await s.page.mouse.down();
+            await s.page.mouse.move(cx + 150, cy + 100, {steps: 8});
+            await s.page.mouse.up();
+            await s.page.click(".tweakui-ex-panel .btn-primary");
+            await s.page.waitForSelector(".tweakui-export .tweakui-export-turn-box", {timeout: 15000});
+            await s.page.selectOption(".tweakui-export select[aria-label=Format]", "png");
+            await s.page.check(".tweakui-export .tweakui-export-arrow input");
+            await s.page.fill(".tweakui-export .tweakui-export-turn-box", "30");
+            await s.page.waitForSelector(".tweakui-export .tweakui-export-result:has-text('turned 30')", {timeout: 15000});
+            await s.page.waitForFunction(() => {
+                const i = document.querySelector(".tweakui-export-preview img");
+                return i && !i.hidden && i.complete && i.naturalWidth > 0 && !document.querySelector(".tweakui-export-preview-waiting");
+            }, null, {timeout: 20000});
+            await s.page.setViewportSize({width: WIDTH, height: 1300});
+            await s.page.waitForTimeout(600);
+            return ".tweakui-export .modal-dialog";
         },
     },
     {

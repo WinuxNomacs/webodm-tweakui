@@ -747,10 +747,212 @@ describe("layers: the Surface Model, Terrain Model and Plant Health", () => {
         expect(e.about.textContent).toBe("The Surface Model: 988 x 1040 px at 5 cm/px, WGS 84 / UTM zone 16N (EPSG:32616).");
     });
 
+    test("with several layers ticked, the dial's reason names the layer that can't be turned", async () => {
+        const {e, layers} = openLayers();
+        await flush();
+        tick(layers.dsm.box);
+        choose(layers.dsm.select, "asc");
+        expect(e.turnText.textContent).toBe("Surface Model: An ASCII Grid can't be turned: export it north up or as GeoTIFF");
+        expect(e.turnBox.disabled).toBe(true);
+        choose(layers.dsm.select, "gtiff-raw");
+        expect(e.turnText.textContent).toBe("North up.");
+    });
+
     test("a layer asked for that the task hasn't falls back to the orthophoto", async () => {
         const {e, layers} = openLayers({layers: ["dtm"]});
         await flush();
         expect(layers.dtm).toBeUndefined();
         expect(e.orthoTick.checked).toBe(true);
+    });
+});
+
+describe("the turn: the dial, the preview and the North Arrow", () => {
+    const pointer = (target, type, x, y) => {
+        const ev = new Event(type, {bubbles: true});
+        Object.assign(ev, {clientX: x, clientY: y, pointerId: 1});
+        target.dispatchEvent(ev);
+    };
+    const key = (target, k, shift = false) => target.dispatchEvent(new KeyboardEvent("keydown", {key: k, shiftKey: shift, bubbles: true}));
+    const type = (box, text) => { box.value = text; box.dispatchEvent(new Event("input")); };
+    const lastDry = s => s.calls.filter(x => x.body && x.body.dry_run).pop();
+    let made, revoked;
+
+    beforeEach(() => {
+        made = [];
+        revoked = [];
+        window.URL.createObjectURL = jest.fn(blob => { made.push(blob); return "blob:preview-" + made.length; });
+        window.URL.revokeObjectURL = jest.fn(url => revoked.push(url));
+    });
+    afterEach(() => {
+        delete window.URL.createObjectURL;
+        delete window.URL.revokeObjectURL;
+    });
+
+    // The default server, answering previews with a PNG (or what preview(body) gives)
+    function withPreview(preview) {
+        return defaultRoutes({
+            ["POST " + API]: body => {
+                if (body.preview) return preview ? preview(body) : Promise.resolve({status: 200, ok: true, blob: () => Promise.resolve(new Blob(["png"]))});
+                return defaultRoutes()("POST", API, body);
+            }
+        });
+    }
+
+    async function ready(routes) {
+        const o = open(routes || withPreview());
+        await flush();
+        await o.c.run(ox.DRY_DELAY);
+        o.e.dial.getBoundingClientRect = () => ({left: 0, top: 0, width: 72, height: 72});
+        return o;
+    }
+
+    test("a typed turn is degrees from -180 to 180, a decimal comma too; the sentence says where north lands", () => {
+        expect(ox.parseTurn("30")).toBe(30);
+        expect(ox.parseTurn(" -12,5 ")).toBe(-12.5);
+        expect(ox.parseTurn("180")).toBe(180);
+        [" ", "", "x", "181", "-180.5", "1e2", "--3"].forEach(t => expect(ox.parseTurn(t)).toBeNull());
+        expect([190, -190, 180, -180, 360, 0, -0].map(ox.wrapTurn)).toEqual([-170, 170, 180, -180, 0, 0, 0]);
+        expect(ox.turnSentence(0)).toBe("North up.");
+        expect(ox.turnSentence(30)).toBe("Up points 30° east of north: north is 30° to the left of up. Measured from the CRS's grid north.");
+        expect(ox.turnSentence(-90)).toBe("Up points 90° west of north: north is 90° to the right of up. Measured from the CRS's grid north.");
+        expect(ox.turnSentence(180)).toBe("Up points south: north is straight down. Measured from the CRS's grid north.");
+    });
+
+    test("dragging the needle sets the turn, which the size check sends and its line names", async () => {
+        const {dialog, s, c, e} = await ready();
+        expect(e.turnText.textContent).toBe("North up.");
+        expect(e.dial.getAttribute("role")).toBe("slider");
+        // North dragged to the dial's left: up points 90° east of north
+        pointer(e.dial, "pointerdown", 0, 36);
+        pointer(e.dial, "pointerup", 0, 36);
+        expect(dialog.turn()).toBe(90);
+        expect(e.needle.getAttribute("transform")).toBe("rotate(-90)");
+        expect(e.turnBox.value).toBe("90");
+        expect(e.dial.getAttribute("aria-valuenow")).toBe("90");
+        expect(e.turnText.textContent).toMatch(/^Up points 90° east of north/);
+        await c.run(ox.DRY_DELAY);
+        expect(lastDry(s).body.turn).toBe(90);
+        expect(e.result.textContent).toBe("1234 x 1300 px, turned 90°, about 4.59 MB before compression: Field-7-orthophoto.tif");
+        // Dragged on, to the bottom right
+        pointer(e.dial, "pointerdown", 36, 36 - 0.0001);
+        pointer(e.dial, "pointermove", 72, 72);
+        expect(dialog.turn()).toBe(-135);
+        // A move without the button down does nothing
+        pointer(e.dial, "pointerup", 72, 72);
+        pointer(e.dial, "pointermove", 0, 0);
+        expect(dialog.turn()).toBe(-135);
+    });
+
+    test("keys turn it a degree, 15 with Shift, Home and North Up back to north; the box takes decimals", async () => {
+        const {dialog, s, c, e} = await ready();
+        key(e.dial, "ArrowRight");
+        expect(dialog.turn()).toBe(1);
+        key(e.dial, "ArrowLeft", true);
+        expect(dialog.turn()).toBe(-14);
+        key(e.dial, "PageUp");
+        expect(dialog.turn()).toBe(1);
+        key(e.dial, "Home");
+        expect(dialog.turn()).toBe(0);
+        type(e.turnBox, "12,5");
+        expect(dialog.turn()).toBe(12.5);
+        expect(e.turnBox.value).toBe("12,5");
+        type(e.turnBox, "200");
+        expect(e.turnBox.parentNode.classList.contains("has-error")).toBe(true);
+        expect(dialog.turn()).toBe(12.5);
+        e.turnBox.dispatchEvent(new Event("change"));
+        expect(e.turnBox.value).toBe("12.5");
+        await c.run(ox.DRY_DELAY);
+        expect(lastDry(s).body.turn).toBe(12.5);
+        e.northUp.click();
+        await c.run(ox.DRY_DELAY);
+        expect(dialog.turn()).toBe(0);
+        expect(lastDry(s).body).not.toHaveProperty("turn");
+    });
+
+    test("a format or CRS that can't be turned greys the dial with the reason, keeping the turn for later", async () => {
+        const {dialog, s, c, e} = await ready();
+        type(e.turnBox, "30");
+        e.formatSelect.value = "kmz";
+        e.formatSelect.dispatchEvent(new Event("change"));
+        expect(e.turnText.textContent).toBe("A KMZ can't be turned: export it north up or as GeoTIFF");
+        expect(e.dial.getAttribute("aria-disabled")).toBe("true");
+        expect(e.turnBox.disabled).toBe(true);
+        key(e.dial, "ArrowRight");
+        pointer(e.dial, "pointerdown", 0, 36);
+        expect(dialog.turn()).toBe(30);
+        await c.run(ox.DRY_DELAY);
+        expect(lastDry(s).body).not.toHaveProperty("turn");
+        e.formatSelect.value = "png";
+        e.formatSelect.dispatchEvent(new Event("change"));
+        await c.run(ox.DRY_DELAY);
+        expect(e.turnBox.disabled).toBe(false);
+        expect(lastDry(s).body.turn).toBe(30);
+        e.crsSelect.value = "4326";
+        e.crsSelect.dispatchEvent(new Event("change"));
+        expect(e.turnText.textContent).toBe("A map in latitude and longitude can't be turned: choose a CRS in metres or feet");
+    });
+
+    test("the North Arrow shows for images only, goes in the request and is remembered; the turn is not", async () => {
+        let {s, c, e} = await ready();
+        expect(e.arrowLabel.hidden).toBe(false);
+        e.arrowBox.checked = true;
+        e.arrowBox.dispatchEvent(new Event("change"));
+        type(e.turnBox, "45");
+        await c.run(ox.DRY_DELAY);
+        expect(lastDry(s).body).toMatchObject({north_arrow: true, turn: 45});
+        e.formatSelect.value = "gtiff-raw";
+        e.formatSelect.dispatchEvent(new Event("change"));
+        expect(e.arrowLabel.hidden).toBe(true);
+        expect(JSON.parse(window.localStorage.getItem(ox.STORE))).toMatchObject({north_arrow: true});
+        expect(JSON.parse(window.localStorage.getItem(ox.STORE))).not.toHaveProperty("turn");
+        document.body.innerHTML = "";
+        ({e} = await ready());
+        expect(e.arrowBox.checked).toBe(true);
+        expect(e.turnBox.value).toBe("0");
+    });
+
+    test("the preview follows each size check, the old picture freed; none says so", async () => {
+        let answer = () => Promise.resolve({status: 200, ok: true, blob: () => Promise.resolve(new Blob(["png"]))});
+        const {dialog, s, c, e} = await ready(withPreview(body => answer(body)));
+        const previews = () => s.calls.filter(x => x.body && x.body.preview);
+        expect(previews().length).toBe(1);
+        expect(previews()[0].body).toEqual({preview: true, scale: 4, format: "gtiff-cad", background: "white"});
+        expect(e.previewImg.src).toBe("blob:preview-1");
+        expect(e.previewImg.hidden).toBe(false);
+        type(e.turnBox, "20");
+        await c.run(ox.DRY_DELAY);
+        expect(previews().pop().body.turn).toBe(20);
+        expect(e.previewImg.src).toBe("blob:preview-2");
+        expect(revoked).toEqual(["blob:preview-1"]);
+        answer = () => Promise.resolve({status: 204, ok: true});
+        type(e.turnBox, "21");
+        await c.run(ox.DRY_DELAY);
+        expect(e.previewImg.hidden).toBe(true);
+        expect(e.previewNote.textContent).toBe("No preview for this export.");
+        expect(revoked).toEqual(["blob:preview-1", "blob:preview-2"]);
+        dialog.hide();
+        await flush();
+    });
+
+    test("a late preview is dropped, and one answering after the dialog closed too", async () => {
+        const pending = [];
+        const {dialog, c, e} = await ready(withPreview(() => new Promise(resolve => pending.push(resolve))));
+        type(e.turnBox, "10");
+        await c.run(ox.DRY_DELAY);
+        const png = n => ({status: 200, ok: true, blob: () => Promise.resolve(new Blob([n]))});
+        // The second answers first, then the first, late
+        pending[1](png("second"));
+        await flush();
+        pending[0](png("first"));
+        await flush();
+        expect(made.length).toBe(1);
+        expect(e.previewImg.src).toBe("blob:preview-1");
+        type(e.turnBox, "11");
+        await c.run(ox.DRY_DELAY);
+        dialog.hide();
+        pending[2](png("third"));
+        await flush();
+        expect(made.length).toBe(1);
+        expect(revoked).toEqual(["blob:preview-1"]);
     });
 });

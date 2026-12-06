@@ -31,6 +31,8 @@ map (click the orthophoto, then the download button), and the 3D view (the downl
     `.prj` with the coordinate system, and GDAL's `.aux.xml`, from which QGIS reads the coordinate system. A
     program that reads world files places the image without the rest. JPEG is at most 65,000 px a side.
   - **KMZ**: for Google Earth, always in latitude and longitude whatever the CRS.
+- **Turn**: the image turned so another direction is up, with a preview and an optional north arrow, see
+  [Turning the image](#turning-the-image).
 - **Background**: white or transparent around the orthophoto, for GeoTIFF (CAD), PNG and KMZ (JPEG is always
   white, GeoTIFF (Raw) keeps the orthophoto's own alpha band).
 
@@ -112,7 +114,8 @@ to the centimetre or hundredth of a foot. They change with the Units menu.
   line it up with what is on the map. Within a degree of square to the map it snaps to it. A turned rectangle stays
   a rectangle when a corner is dragged.
 
-The image itself is always north up. A rectangle that isn't turned is built on WebODM's server square to the
+The image is north up unless you turn it in the dialog ([Turning the image](#turning-the-image)). A rectangle that
+isn't turned is built on WebODM's server square to the
 export's coordinate system, from its first corner, at exactly the lengths typed: 25 x 15 m at 5 cm/px is 500 x 300
 px, with the Background past the orthophoto's edge, so the image can be scaled in CAD by its length. (Square to the
 coordinate system's grid, which in a UTM or State Plane zone is turned from the map's north by a fraction of a
@@ -129,6 +132,44 @@ zip, with each task's file named after its task. All the files are in one coordi
 the area turns out to miss is left out, and listed in the zip's `not-exported.txt`.
 
 An area's zip also holds the shape as `boundary.dxf` and `boundary.geojson`, to draw it in CAD or GIS.
+
+### Turning the image
+
+![The Export dialog turned 30 degrees: the dial with its needle where north lands, the degrees box, the sentence, the North Arrow ticked and the preview of the turned image](../tweakui/public/previews/ortho-export-turn.webp)
+
+The **Turn** row turns the exported image so another direction is up, such as a building's wall or a property line,
+as site plans and drawings often are. Everything in the image keeps its place on the ground; only which way is up
+changes.
+
+- **The dial** is the image, and its **N** needle shows where north lands on it: drag the needle, or focus the dial
+  and use the arrow keys (a degree each, 15 with Shift; Home goes back to north up).
+- **The box** is the bearing of the image's up, in degrees clockwise from north, -180 to 180 (a decimal comma works
+  too): 30 means up points 30° east of north, so north is 30° to the left of up. The sentence under it says so in
+  words. **North Up** sets it back to 0.
+- The angle is measured from the export's coordinate system's grid north, which in a UTM or State Plane zone is
+  turned from true north by a fraction of a degree to a few degrees.
+- **The preview** shows the export as it will come out, turned and cut to the area, a moment after each change (on
+  several tasks, the first ticked layer of them all). It isn't shown for an orthophoto without red, green and blue,
+  or for a very large layer without WebODM's lower-resolution copies.
+- **North Arrow** (off by default, and remembered) draws a black arrow with a white outline and an N in the image's
+  top right corner, about 8% of its shorter side, pointing to grid north. It goes in images only (GeoTIFF (CAD),
+  JPEG, PNG and the painted layers), never in GeoTIFF (Raw), the elevations or Plant Health's values, which are data.
+
+The turn isn't remembered: each dialog starts north up. The file's name says it is turned
+(`TestRGB-orthophoto-area-4cm-turned30.zip`), and the dialog's size line too ("turned 30°"). The image covers the
+area turned, whole pixels on a grid turned with it, so two exports of one place at one angle line up; the whole layer
+turned covers its rectangle turned, with the Background in its corners.
+
+ESRI ASCII Grid, XYZ Points and KMZ can't be turned (an ASCII Grid's header is always north up, points have no up,
+and Google Earth lays a KMZ north up), and neither can a map in latitude and longitude (Lat/Lon, EPSG:4326): the dial
+is greyed out and says why.
+
+A turned image keeps its georeferencing, turned: GeoTIFF's transformation tag and the world file's rotation terms
+(its second and third lines), written to those standards and checked by reading the files back with GDAL. A program
+that reads them (GIS programs, CAD programs that place georeferenced images) places the turned image where it
+belongs; support for turned files varies from program to program, so check yours (AutoCAD and QGIS were not
+tested). A program that ignores georeferencing (SolidCraft, Blender, ArchiCAD's image import) shows the turned
+picture at the size you give it: the image's width in pixels times the resolution.
 
 <div id="controls-movable-controls"></div>
 
