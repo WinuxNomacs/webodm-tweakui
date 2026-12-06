@@ -11,7 +11,7 @@ Tested on WebODM 4.1.1 too.
 ### 2D Map
 
 - **Advanced Map Export: an area sized by its lengths.** A drawn rectangle or polygon shows each side's length on
-  the map, a circle its diameter and circumference, in the map's unit system; type any of them in the Export panel
+  the map, a circle its radius, diameter and circumference, in the map's unit system; type any of them in the Export panel
   (or click it on the map) and the shape follows, its first corner staying where it is (a polygon's side is
   stretched, so a square outline stays square). A rotate handle beside the middle turns a rectangle or polygon to
   line it up with what is on the map. A rectangle that isn't turned is exported at exactly its lengths, square to the

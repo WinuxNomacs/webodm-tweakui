@@ -325,14 +325,14 @@
 
     // Draws one shape on the map and edits it. onChange() after every change. Returns its controller
     // The shape's lengths, the panel's fields: [{key, name, value (metres)}]. A rectangle's Width and Height, a
-    // circle's Diameter and Circumference, a polygon's sides from its first corner
+    // circle's Radius, Diameter and Circumference, a polygon's sides from its first corner
     function lengthsOf(s) {
         if (!s) return [];
         if (s.kind === "rectangle") {
             return [{key: "width", name: "Width", value: Math.abs(s.w)}, {key: "height", name: "Height", value: Math.abs(s.h)}];
         }
         if (s.kind === "circle") {
-            return [{key: "diameter", name: "Diameter", value: 2 * s.radius},
+            return [{key: "radius", name: "Radius", value: s.radius}, {key: "diameter", name: "Diameter", value: 2 * s.radius},
                 {key: "circumference", name: "Circumference", value: 2 * Math.PI * s.radius}];
         }
         var pts = s.points;
@@ -348,7 +348,8 @@
             if (key === "width") t.w = (s.w < 0 ? -1 : 1) * meters;
             else if (key === "height") t.h = (s.h < 0 ? -1 : 1) * meters;
         } else if (s.kind === "circle") {
-            if (key === "diameter") t.radius = meters / 2;
+            if (key === "radius") t.radius = meters;
+            else if (key === "diameter") t.radius = meters / 2;
             else if (key === "circumference") t.radius = meters / (2 * Math.PI);
         } else {
             var k = parseInt(String(key).replace("side", ""), 10);
@@ -390,14 +391,15 @@
         return {corner: [corner.lng, corner.lat], width: d.x, height: d.y};
     }
 
-    // The labels on the map: [{key, at, value}], a side's at its middle; a circle's diameter on the left half of a
-    // line across it, its circumference at its top
+    // The labels on the map: [{key, at, value}], a side's at its middle; on a line across a circle its radius on the
+    // right half (to the edge handle) and its diameter on the left, its circumference at its top
     function labelsOf(s, pts) {
         if (!s) return [];
         if (s.kind === "circle") {
             var d = lengthsOf(s);
-            return [{key: "diameter", at: destination(s.center, s.radius / 2, 270), value: d[0].value},
-                {key: "circumference", at: destination(s.center, s.radius, 0), value: d[1].value}];
+            return [{key: "radius", at: destination(s.center, s.radius / 2, 90), value: d[0].value},
+                {key: "diameter", at: destination(s.center, s.radius / 2, 270), value: d[1].value},
+                {key: "circumference", at: destination(s.center, s.radius, 0), value: d[2].value}];
         }
         var lengths = lengthsOf(s);
         return pts.map(function (p, i) {
@@ -1005,7 +1007,7 @@
                 var l = draw.lengths(), u = lengthUnit(system);
                 text += lengthValue(l[0].value, system) + " x " + lengthValue(l[1].value, system) + " " + u.abbr + ", ";
             } else if (shape.kind === "circle") {
-                text += formatLength(draw.lengths()[0].value, system) + " across, ";
+                text += formatLength(draw.lengths()[1].value, system) + " across, ";
             }
             return text + formatArea(geodesicArea(draw.points()), system);
         }
