@@ -391,12 +391,17 @@ def _polygon(value, what):
 
 
 def _rect(value, srs):
-    """An unturned rectangle drawn on the 2D map ({corner: [longitude, latitude], width, height}: how far its
-    opposite corner is east and north of that one, in metres) as a box square to a projected CRS's grid and exactly
-    that size in it: (xmin, ymin, xmax, ymax). Its corner stays where it was drawn"""
+    """A rectangle drawn on the 2D map ({corner: [longitude, latitude], width, height, angle}: width and height the
+    lengths along its sides from that corner, in metres, east and north before it is turned; angle its turn on the
+    map, degrees counterclockwise) in a projected CRS, square in its grid and exactly the lengths typed (as grid
+    lengths). {corners: [(x, y)] from the first, turn: the bearing of the side on top when drawn from grid north,
+    clockwise, as a request's turn}. A rectangle square to the map (0 or a quarter turn) is square to the grid; a
+    turned one follows the map: its first side's grid direction is that side's end carried into the CRS, so its turn
+    takes in the grid's convergence there"""
     if not isinstance(value, dict):
         raise ExportError("The rectangle must be an object")
     corner, width, height = value.get("corner"), value.get("width"), value.get("height")
+    angle = value.get("angle")
 
     def number(v):
         return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
@@ -406,27 +411,74 @@ def _rect(value, srs):
         raise ExportError("The rectangle's corner must be a longitude and latitude")
     if not (number(width) and number(height) and 0 < abs(width) <= MAX_RECT and 0 < abs(height) <= MAX_RECT):
         raise ExportError("The rectangle's width and height must be more than 0 and at most %d m" % MAX_RECT)
+    if angle is None:
+        angle = 0
+    if not number(angle):
+        raise ExportError("The rectangle's angle must be a number of degrees")
+    angle = float(angle) % 360
     point = ogr.Geometry(ogr.wkbPoint)
     point.AddPoint_2D(float(corner[0]), float(corner[1]))
     point.AssignSpatialReference(_wgs84())
     if point.TransformTo(srs) != 0:
         raise ExportError("The rectangle can't be carried into the export's CRS")
     x, y = point.GetX(), point.GetY()
+    quarter = round(angle / 90)
+    if abs(angle - quarter * 90) < 1e-9:
+        # Square to the map: square to the grid, its sides along the grid's axes exactly
+        right = ((1, 0), (0, 1), (-1, 0), (0, -1))[quarter % 4]
+    else:
+        # The first side's end on the ground (an azimuthal equidistant CRS at the corner: lengths and directions from
+        # it are true), carried into the CRS
+        local = osr.SpatialReference()
+        local.ImportFromProj4("+proj=aeqd +lat_0=%.12f +lon_0=%.12f +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs"
+                              % (corner[1], corner[0]))
+        local.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        a = math.radians(angle)
+        end = ogr.Geometry(ogr.wkbPoint)
+        end.AddPoint_2D(width * math.cos(a), width * math.sin(a))
+        end.AssignSpatialReference(local)
+        if end.TransformTo(srs) != 0:
+            raise ExportError("The rectangle can't be carried into the export's CRS")
+        dx, dy = end.GetX() - x, end.GetY() - y
+        length = math.hypot(dx, dy)
+        if not length:
+            raise ExportError("The rectangle can't be carried into the export's CRS")
+        sign = 1 if width > 0 else -1
+        right = (dx / length * sign, dy / length * sign)
+    up = (-right[1], right[0])
     per = _meters_per_unit(srs)
-    x2, y2 = x + width / per, y + height / per
-    return min(x, x2), min(y, y2), max(x, x2), max(y, y2)
+    w, h = width / per, height / per
+    corners = [(x, y), (x + right[0] * w, y + right[1] * w),
+               (x + right[0] * w + up[0] * h, y + right[1] * w + up[1] * h), (x + up[0] * h, y + up[1] * h)]
+    turn = math.degrees(math.atan2(up[0], up[1]))
+    if turn <= -180:
+        turn += 360
+    return {"corners": corners, "turn": turn + 0.0}
+
+
+def _quarters_apart(a, b):
+    """Whether two turns are a whole number of quarter turns apart (within a hundredth of a degree: under a pixel
+    over 5,000)"""
+    d = (a - b) % 90
+    return min(d, 90 - d) < 0.01
 
 
 def _box_area(box, srs):
     """A box in a CRS as the area polygon in EPSG:4326 (its sides densified, so it stays the box when carried back)"""
     xmin, ymin, xmax, ymax = box
+    return _ring_area([(xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax)], srs)
+
+
+def _ring_area(corners, srs):
+    """A polygon's corners in a CRS as the area polygon in EPSG:4326 (densified, as _box_area)"""
     ring = ogr.Geometry(ogr.wkbLinearRing)
-    for x, y in ((xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax), (xmin, ymin)):
+    for x, y in list(corners) + [corners[0]]:
         ring.AddPoint_2D(x, y)
     poly = ogr.Geometry(ogr.wkbPolygon)
     poly.AddGeometry(ring)
     poly.AssignSpatialReference(srs)
-    poly.Segmentize(max(xmax - xmin, ymax - ymin) / 20)
+    xs, ys = [c[0] for c in corners], [c[1] for c in corners]
+    poly.Segmentize(max(max(xs) - min(xs), max(ys) - min(ys)) / 20)
     if poly.TransformTo(_wgs84()) != 0:
         raise ExportError("The rectangle can't be carried into longitude and latitude")
     return poly
@@ -464,19 +516,31 @@ def _points(geom):
     return found
 
 
-def _turned_grid(geom, turn, res):
+def _turned_grid(geom, turn, res, corners=None):
     """A turned export's pixel grid over geom (in the output CRS): square pixels of res, columns along the turned
-    right and rows down it, the box widened to whole pixels on multiples of res in the turned frame.
-    {gt: GDAL's geotransform, width, height}"""
+    right and rows down it, the box widened to whole pixels on multiples of res in the turned frame; or, given a
+    rectangle's corners square to that frame (or nearly: a turn typed to a few decimals), from its top left corner,
+    its sides whole pixels (a little longer at a resolution that doesn't divide them). {gt: GDAL's geotransform,
+    width, height}"""
     t = math.radians(turn)
     right, up = (math.cos(t), -math.sin(t)), (math.sin(t), math.cos(t))
-    pts = _points(geom)
+    pts = corners if corners is not None else _points(geom)
     us = [x * right[0] + y * right[1] for x, y in pts]
     vs = [x * up[0] + y * up[1] for x, y in pts]
     # A hair's tolerance, so an edge already on the grid isn't pushed a pixel out by rounding
     e = res * 1e-6
-    umin, umax = math.floor((min(us) + e) / res) * res, math.ceil((max(us) - e) / res) * res
-    vmin, vmax = math.floor((min(vs) + e) / res) * res, math.ceil((max(vs) - e) / res) * res
+    if corners is not None:
+        # The top left corner, and the sides' own lengths across and down (not their slightly turned spans)
+        top_left = min(range(4), key=lambda i: us[i] - vs[i])
+        umin, vmax = us[top_left], vs[top_left]
+        sides = [(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]), (pts[3][0] - pts[0][0], pts[3][1] - pts[0][1])]
+        across = max(sides, key=lambda d: abs(d[0] * right[0] + d[1] * right[1]))
+        down = sides[1] if across is sides[0] else sides[0]
+        umax = umin + max(1, math.ceil((math.hypot(*across) - e) / res)) * res
+        vmin = vmax - max(1, math.ceil((math.hypot(*down) - e) / res)) * res
+    else:
+        umin, umax = math.floor((min(us) + e) / res) * res, math.ceil((max(us) - e) / res) * res
+        vmin, vmax = math.floor((min(vs) + e) / res) * res, math.ceil((max(vs) - e) / res) * res
     width, height = max(1, round((umax - umin) / res)), max(1, round((vmax - vmin) / res))
     x0, y0 = umin * right[0] + vmax * up[0], umin * right[1] + vmax * up[1]
     return {"gt": [x0, res * right[0], -res * up[0], y0, res * right[1], -res * up[1]], "width": width, "height": height}
@@ -640,8 +704,20 @@ def plan(task, data, grid=None):
         if dst_srs.IsGeocentric() or not (dst_srs.IsProjected() or dst_srs.IsGeographic()):
             raise ExportError("EPSG:%d isn't a map projection or latitude and longitude" % epsg)
     same_crs = bool(dst_srs.IsSame(src_srs))
-    # The turn: another task's grid's, or the request's
-    turn = (grid.get("turn") or 0.0) if grid is not None else _turn(data.get("turn"))
+    # The area, and a rectangle drawn on the map (not in a CRS in degrees, where it is the area as drawn)
+    area = data.get("area")
+    area_geom = _polygon(area, "area") if area not in (None, "", {}) else None
+    rect = None
+    if area_geom is not None and data.get("rect") not in (None, "", {}) and not dst_srs.IsGeographic():
+        rect = _rect(data["rect"], dst_srs)
+    # The turn: another task's grid's, the request's, or with none asked a rectangle's own where it can be turned
+    asked = data.get("turn")
+    if grid is not None:
+        turn = grid.get("turn") or 0.0
+    elif asked in (None, "") and rect is not None and fmt not in UNTURNED:
+        turn = rect["turn"]
+    else:
+        turn = _turn(asked)
     if turn:
         if fmt in UNTURNED:
             raise ExportError("%s can't be turned: export it north up or as GeoTIFF" % UNTURNED[fmt])
@@ -696,15 +772,16 @@ def plan(task, data, grid=None):
             # An ASCII Grid's cells are square, and a turned grid's
             res = res_y = max(res, res_y)
 
-    # The cut: the area and the task's crop, where both are
-    area = data.get("area")
-    area_geom = _polygon(area, "area") if area not in (None, "", {}) else None
-    # An unturned rectangle with its size typed: built square to the output's grid, exactly that size (not in a CRS
-    # in degrees, where it is the area as drawn)
+    # The cut: the area and the task's crop, where both are. A rectangle is exactly its size when the image is turned
+    # with it or by quarter turns from it: north up, its box on the output's grid (rect_box); turned, the turned grid
+    # anchored on it. Otherwise it is the area, cut from the box (turned or not) around it
     rect_box = None
-    if area_geom is not None and data.get("rect") not in (None, "", {}) and not dst_srs.IsGeographic():
-        rect_box = _rect(data["rect"], dst_srs)
-        area_geom = _box_area(rect_box, dst_srs)
+    exact = rect is not None and _quarters_apart(turn, rect["turn"])
+    if rect is not None:
+        area_geom = _ring_area(rect["corners"], dst_srs)
+        if exact and not turn:
+            xs, ys = [c[0] for c in rect["corners"]], [c[1] for c in rect["corners"]]
+            rect_box = (min(xs), min(ys), max(xs), max(ys))
     crop_json = _crop_json(task.crop)
     crop_geom = None
     if crop_json:
@@ -751,7 +828,7 @@ def plan(task, data, grid=None):
                 shape.Segmentize(max(abs(gt[1]) * 10, 1e-9))
                 if shape.TransformTo(dst_srs) != 0:
                     raise ExportError("The %s can't be carried into EPSG:%s" % (what, epsg))
-        turned = _turned_grid(shape, turn, res)
+        turned = _turned_grid(shape, turn, res, rect["corners"] if exact else None)
         if full_size:
             # The resampling's scale, which gdalwarp would take from the boxes (a turned pixel's is wider) and blur.
             # Only at full size: a smaller export reads an overview, which the scale (of the full-size pixel) would
@@ -858,7 +935,7 @@ def plan(task, data, grid=None):
             "full_size": full_size, "estimated_bytes": estimated, "filename": filename, "format": fmt,
             "unchanged": unchanged, "needed": needed, "grid": out_grid, "area": area_geom is not None,
             "label": label if not full_size else "", "layer": layer, "z_units": z_unit, "job": job,
-            "ground": [width * res, height * res_y], "turn": turn,
+            "ground": [width * res, height * res_y], "turn": turn, "rect_turn": rect["turn"] if rect else None,
             "area_json": area_geom.ExportToJson() if area_geom is not None else None}
 
 
@@ -1001,13 +1078,14 @@ def plan_many(project, tasks, data):
     return {"parts": [dict(summary(p), task=p["job"]["task"]) for p in parts], "missed": missed,
             "filename": name + ".zip", "estimated_bytes": sum(p["estimated_bytes"] for p in parts),
             "resolution": first["resolution"], "resolution_y": first["resolution_y"], "units": first["units"],
-            "crs": first["crs"], "format": first["format"], "job": job}
+            "crs": first["crs"], "format": first["format"], "turn": first["turn"], "rect_turn": first["rect_turn"],
+            "job": job}
 
 
 def summary_many(p):
     """What the dialog shows of a several-task plan (dry_run)"""
     return {k: p[k] for k in ("parts", "missed", "filename", "estimated_bytes", "resolution", "resolution_y", "units",
-                              "crs", "format")}
+                              "crs", "format", "turn", "rect_turn")}
 
 
 def start_many(p):
@@ -1020,7 +1098,7 @@ def start_many(p):
 def summary(p):
     """What the dialog shows of a plan (dry_run)"""
     return {k: p[k] for k in ("width", "height", "resolution", "resolution_y", "units", "crs", "full_size", "estimated_bytes",
-                              "filename", "format", "unchanged", "layer", "z_units", "ground", "turn")}
+                              "filename", "format", "unchanged", "layer", "z_units", "ground", "turn", "rect_turn")}
 
 
 def start(task, p):

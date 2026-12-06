@@ -20,7 +20,9 @@ Tested on WebODM 4.1.1 too.
 - The Export dialog shows the image's size on the ground beside its pixels ("500 x 300 px, 25 x 15 m").
 - **Advanced Map Export: a turned image.** The Export dialog's new Turn row turns the exported image so another
   direction is up (a building's wall, a property line), everything keeping its place on the ground: drag the dial's
-  north needle or type the degrees. A preview shows the export as it will come out, and a North Arrow can be drawn in
+  north needle or type the degrees, or turn a rectangle on the map with its rotate handle: the image is turned with
+  it, its sides the image's edges, exactly its typed size (quarter turns from it in the dialog keep that size). A
+  preview shows the export as it will come out, and a North Arrow can be drawn in
   the image's top right corner. The georeferencing carries the turn (GeoTIFF's transformation tag, the world file's
   rotation terms); ASCII Grid, XYZ Points, KMZ and latitude and longitude can't be turned.
 

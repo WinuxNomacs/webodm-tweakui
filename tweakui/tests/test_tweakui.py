@@ -3280,6 +3280,128 @@ class TestTurnedExport(ExportTestCase):
         self.assertFalse(os.path.exists(p["job"]["folder"]))
 
 
+class TestTurnedRectangle(ExportTestCase):
+    """Advanced Map Export of a rectangle turned on the 2D map (export.py's _rect with an angle): the image turned with
+    it, the side on top when drawn on top, exactly its typed size; by quarter turns from it still exact, otherwise the
+    rectangle cut from the box around it"""
+
+    # Drawn from (0.2, 0.2): 40 m along its first side, 30 m down, turned 30 degrees counterclockwise on the map
+    def rect(self, angle=30):
+        return {"corner": self.lonlat(0.2, 0.2), "width": 40, "height": -30, "angle": angle}
+
+    def data(self, angle=30, **more):
+        return dict({"area": self.rectangle(0.2, 0.2, 0.6, 0.5), "rect": self.rect(angle), "resolution": 1}, **more)
+
+    def expected_turn(self, angle):
+        """The bearing from grid north of the rectangle's top side's up, worked out apart from export.py: the first
+        side's end by a geodesic from the corner, both carried into UTM 15N"""
+        import pyproj
+        from osgeo import osr
+        lon, lat = self.lonlat(0.2, 0.2)
+        end_lon, end_lat, _back = pyproj.Geod(ellps="WGS84").fwd(lon, lat, 90 - angle, 40)
+        utm, wgs = osr.SpatialReference(), osr.SpatialReference()
+        utm.ImportFromEPSG(32615)
+        wgs.ImportFromEPSG(4326)
+        for srs in (utm, wgs):
+            srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        to = osr.CoordinateTransformation(wgs, utm)
+        x0, y0, _z = to.TransformPoint(lon, lat)
+        x1, y1, _z = to.TransformPoint(end_lon, end_lat)
+        return math.degrees(math.atan2(-(y1 - y0), x1 - x0))
+
+    def test_a_turned_rectangle_turns_the_image_with_it_from_its_corner_at_exactly_its_size(self):
+        p = self.plan(self.data())
+        want = self.expected_turn(30)
+        # About -30 (up turned counterclockwise), less the grid's convergence of about two thirds of a degree here
+        self.assertAlmostEqual(p["turn"], want, places=5)
+        self.assertAlmostEqual(p["rect_turn"], want, places=5)
+        self.assertTrue(-31 < want < -30.3, want)
+        self.assertEqual((p["width"], p["height"]), (40, 30))
+        self.assertEqual(p["ground"], [40, 30])
+        gt = p["job"]["turned"]["gt"]
+        x0, y0 = self.utm(0.2, 0.2)
+        self.assertAlmostEqual(gt[0], x0, places=5)
+        self.assertAlmostEqual(gt[3], y0, places=5)
+        t = math.radians(want)
+        for got, wanted in zip(gt[1:3] + gt[4:6], (math.cos(t), -math.sin(t), -math.sin(t), -math.cos(t))):
+            self.assertAlmostEqual(got, wanted, places=7)
+        self.assertEqual(p["filename"], "Field-7-orthophoto-area-1m-turned%g.zip" % p["turn"])
+        dry = self.dry(self.data())
+        self.assertAlmostEqual(dry["rect_turn"], want, places=5)
+        self.assertAlmostEqual(dry["turn"], want, places=5)
+
+    def test_a_rectangle_square_to_the_map_stays_square_to_the_grid_turned_by_its_quarter_turn(self):
+        north = self.plan(self.data(0))
+        self.assertEqual((north["turn"], north["rect_turn"]), (0, 0))
+        self.assertIsNone(north["job"]["turned"])
+        self.assertEqual((north["width"], north["height"]), (40, 30))
+        for angle, turn, right in ((90, -90, (0, 1)), (180, 180, (-1, 0)), (270, 90, (0, -1)), (-90, 90, (0, -1))):
+            p = self.plan(self.data(angle))
+            self.assertEqual((p["turn"], p["rect_turn"]), (turn, turn), angle)
+            self.assertEqual((p["width"], p["height"]), (40, 30), angle)
+            gt = p["job"]["turned"]["gt"]
+            self.assertAlmostEqual(gt[1], right[0], places=12)
+            self.assertAlmostEqual(gt[4], right[1], places=12)
+        # North Up for a rectangle turned a quarter: its box on the grid, exactly its size, the sides swapped
+        sideways = self.plan(self.data(90, turn=0))
+        self.assertIsNone(sideways["job"]["turned"])
+        self.assertEqual((sideways["width"], sideways["height"]), (30, 40))
+
+    def test_the_dial_quarter_turns_from_the_rectangle_keep_it_exact_and_other_angles_cut_it_from_a_larger_box(self):
+        rt = self.plan(self.data())["rect_turn"]
+        quarter = self.plan(self.data(turn=rt + 90))
+        self.assertEqual((quarter["width"], quarter["height"]), (30, 40))
+        # Typed as the dialog shows it, to a few decimals: still exact
+        self.assertEqual((self.plan(self.data(turn=round(rt + 180, 3)))["width"]), 40)
+        off = self.plan(self.data(turn=rt + 10))
+        self.assertGreater(off["width"] * off["height"], 40 * 30 + 100)
+        north = self.plan(self.data(turn=0))
+        self.assertIsNone(north["job"]["turned"])
+        self.assertGreater(north["width"], 40)
+        self.assertEqual(north["filename"], "Field-7-orthophoto-area-1m.zip")
+        # The rectangle is the cut either way: its corners the boundary
+        self.assertIn("Polygon", north["job"]["boundary"])
+
+    def test_where_a_turn_cant_be_a_turned_rectangle_exports_north_up_without_a_refusal(self):
+        kmz = self.dry(self.data(format="kmz"))
+        self.assertEqual(kmz["turn"], 0)
+        self.assertEqual(kmz["filename"], "Field-7-orthophoto-area-1m.zip")
+        degrees = self.dry(self.data(epsg=4326, resolution=0.00001))
+        self.assertEqual(degrees["turn"], 0)
+        self.assertIsNone(degrees["rect_turn"])
+        # Asked for in so many degrees, it is refused as before
+        res = self.post(self.data(format="kmz", turn=10, dry_run=True))
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_a_rectangles_angle_that_isnt_a_number_is_a_400_with_a_sentence(self):
+        for angle in ("x", True, [30], {"a": 1}):
+            res = self.post(self.data(angle, dry_run=True))
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, angle)
+            self.assertEqual(res.json()["detail"], "The rectangle's angle must be a number of degrees")
+        self.assertEqual(self.dry(self.data(None))["turn"], 0)
+
+    def test_a_turned_rectangles_png_is_its_size_with_the_turn_in_its_world_file_and_the_orthophoto_in_place(self):
+        from osgeo import gdal
+        p, result = self.make(self.data(format="png", background="transparent", resolution=0.5))
+        files = self.unzip(result)
+        png = next(path for name, path in files.items() if name.endswith(".png"))
+        pgw = next(path for name, path in files.items() if name.endswith(".pgw"))
+        ds = gdal.Open(png)
+        self.assertEqual((ds.RasterXSize, ds.RasterYSize), (80, 60))
+        gt = p["job"]["turned"]["gt"]
+        with open(pgw) as f:
+            terms = [float(v) for v in f.read().split()]
+        for got, want in zip(terms[:4], (gt[1], gt[4], gt[2], gt[5])):
+            self.assertAlmostEqual(got, want, places=8)
+        x, y = turned_centre(gt, 0, 0)
+        self.assertAlmostEqual(terms[4], x, places=4)
+        self.assertAlmostEqual(terms[5], y, places=4)
+        turned, north, count = self.compare(png, step=2)
+        self.assertGreater(count, 300)
+        self.assertLess(turned, 20)
+        self.assertGreater(north, turned * 2)
+
+
 class TestExportArrowAndPreview(ExportTestCase):
     """Advanced Map Export's north arrow (drawn in an image's top right corner, turned with it) and preview
     (export.preview: a small PNG of the export as it will come out, in the web request, bounded)"""
@@ -3536,6 +3658,17 @@ class TestOrthophotoExportSeveral(ExportTestCase):
         self.assertEqual(export.make(p["job"]), {"error": "Field 8: The export failed: gdalwarp failed (exit code 1): ERROR 1: broke"})
         self.assertFalse(os.path.exists(p["job"]["folder"]))
 
+
+    def test_several_tasks_share_a_turned_rectangles_grid_and_answer_its_turn(self):
+        rect = {"corner": self.lonlat(0.2, 0.2), "width": 60, "height": -40, "angle": 20}
+        p = self.plan_many([self.task, self.second], {"area": self.rectangle(0.2, 0.2, 0.9, 0.6), "rect": rect,
+                                                      "resolution": 1, "format": "gtiff-raw"})
+        a, b = (part["turned"] for part in p["job"]["parts"])
+        self.assertEqual(a, b)
+        self.assertEqual((a["width"], a["height"]), (60, 40))
+        self.assertAlmostEqual(p["turn"], p["rect_turn"], places=9)
+        self.assertTrue(-21 < p["turn"] < -20, p["turn"])
+        self.assertIn("turn", export.summary_many(p))
 
     def test_several_tasks_turned_share_one_turned_grid(self):
         from osgeo import gdal

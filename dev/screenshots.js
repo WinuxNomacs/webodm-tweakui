@@ -361,8 +361,9 @@ const SHOTS = [
         },
     },
     {
-        // The Export dialog from the 2D map's rectangle, turned 30° as a PNG with the North Arrow: the dial, its
-        // sentence and the server's preview (a dry run and a preview: nothing is exported)
+        // The Export dialog from a rectangle turned on the 2D map (its rotate handle swept 30° clockwise), as a PNG
+        // with the North Arrow: the dial following the rectangle, its sentence and the server's preview (a dry run
+        // and a preview: nothing is exported)
         name: "ortho-export-turn", settings: {ortho_export: true},
         async run(s) {
             await s.openMap();
@@ -374,12 +375,19 @@ const SHOTS = [
             await s.page.mouse.down();
             await s.page.mouse.move(cx + 150, cy + 100, {steps: 8});
             await s.page.mouse.up();
+            const rot = await s.page.locator(".tweakui-ex-rotate").boundingBox();
+            const mid = await s.page.locator(".tweakui-ex-middle").boundingBox();
+            const mx = mid.x + mid.width / 2, my = mid.y + mid.height / 2, r = rot.x + rot.width / 2 - mx;
+            await s.page.mouse.move(mx + r, my);
+            await s.page.mouse.down();
+            for (let a = 1; a <= 10; a++) await s.page.mouse.move(mx + r * Math.cos(a * 3 * Math.PI / 180), my + r * Math.sin(a * 3 * Math.PI / 180));
+            await s.page.mouse.up();
             await s.page.click(".tweakui-ex-panel .btn-primary");
             await s.page.waitForSelector(".tweakui-export .tweakui-export-turn-box", {timeout: 15000});
             await s.page.selectOption(".tweakui-export select[aria-label=Format]", "png");
             await s.page.check(".tweakui-export .tweakui-export-arrow input");
-            await s.page.fill(".tweakui-export .tweakui-export-turn-box", "30");
-            await s.page.waitForSelector(".tweakui-export .tweakui-export-result:has-text('turned 30')", {timeout: 15000});
+            await s.page.waitForSelector(".tweakui-export .tweakui-export-turn-text:has-text('Set by the rectangle')", {timeout: 15000});
+            await s.page.waitForSelector(".tweakui-export .tweakui-export-result:has-text('turned')", {timeout: 15000});
             await s.page.waitForFunction(() => {
                 const i = document.querySelector(".tweakui-export-preview img");
                 return i && !i.hidden && i.complete && i.naturalWidth > 0 && !document.querySelector(".tweakui-export-preview-waiting");

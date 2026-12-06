@@ -27,7 +27,7 @@ function defaultRoutes(overrides = {}) {
             const scale = body.scale || (body.resolution ? body.resolution / 0.01 : 1);
             return reply({width: Math.ceil(4935 / scale), height: Math.ceil(5198 / scale), resolution: 0.01 * scale,
                 units: body.epsg === 2287 ? "ftUS" : "m", estimated_bytes: 3 * Math.ceil(4935 / scale) * Math.ceil(5198 / scale),
-                filename: "Field-7-orthophoto.tif"});
+                filename: "Field-7-orthophoto.tif", turn: typeof body.turn === "number" ? body.turn : 0, rect_turn: null});
         }
         if (method === "POST" && url === API) return reply({celery_task_id: "job-1", filename: "Field-7-orthophoto-4cm.tif", deadline: 900});
         if (url.indexOf("/api/workers/cancel/") === 0) return reply({success: true});
@@ -890,6 +890,122 @@ describe("the turn: the dial, the preview and the North Arrow", () => {
         e.crsSelect.value = "4326";
         e.crsSelect.dispatchEvent(new Event("change"));
         expect(e.turnText.textContent).toBe("A map in latitude and longitude can't be turned: choose a CRS in metres or feet");
+    });
+
+    describe("a rectangle turned on the map", () => {
+        const RECT = {corner: [-89.999, 29.999], width: 40, height: -30, angle: 30};
+        const AREA = {type: "Polygon", coordinates: [[[-90, 30], [-89.99, 30], [-89.99, 29.99], [-90, 30]]]};
+        // The server: the rectangle's turn in the grid (another in EPSG:2287), the export's the one asked or with none
+        // asked the rectangle's (north up for KMZ)
+        function rectServer() {
+            return server((method, url, body) => {
+                if (method === "POST" && url === API && (body.dry_run || body.preview)) {
+                    const rectTurn = body.rect.angle === 0 ? 0 : body.epsg === 2287 ? -29.5 : -30.73;
+                    const turn = typeof body.turn === "number" ? body.turn : body.format === "kmz" ? 0 : rectTurn;
+                    if (body.preview) return Promise.resolve({status: 200, ok: true, blob: () => Promise.resolve(new Blob(["png"]))});
+                    return reply({width: 1000, height: 750, resolution: 0.04, units: "m", estimated_bytes: 2250000,
+                        filename: "Field-7-orthophoto-area-4cm.zip", ground: [40, 30], turn, rect_turn: rectTurn});
+                }
+                return defaultRoutes()(method, url, body);
+            });
+        }
+        async function openRect(rect = RECT) {
+            const s = rectServer(), c = clock();
+            const dialog = ox.openDialog(document, window, {project: "7", task: "abc"},
+                {fetch: s.fetch, $: null, navigate: jest.fn(), setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, now: c.now},
+                {area: AREA, rect, areaLabel: "Rectangle, 40.00 x 30.00 m", tasks: [{id: "abc", name: "", ticked: true}]});
+            await flush();
+            await c.run(ox.DRY_DELAY);
+            await flush();
+            dialog.elements.dial.getBoundingClientRect = () => ({left: 0, top: 0, width: 72, height: 72});
+            return {dialog, s, c, e: dialog.elements};
+        }
+
+        test("the dial follows the rectangle's turn, sending none, and says it is set by the rectangle", async () => {
+            const {dialog, s, e} = await openRect();
+            expect(lastDry(s).body.rect).toEqual(RECT);
+            expect(lastDry(s).body).not.toHaveProperty("turn");
+            expect(s.calls.filter(x => x.body && x.body.preview).pop().body).not.toHaveProperty("turn");
+            expect(dialog.turn()).toBe(-30.73);
+            expect(e.turnBox.value).toBe("-30.73");
+            expect(e.needle.getAttribute("transform")).toBe("rotate(30.73)");
+            expect(e.turnText.textContent).toBe("Up points 30.73° west of north: north is 30.73° to the right of up. " +
+                "Measured from the CRS's grid north. Set by the rectangle.");
+            expect(e.result.textContent).toBe("1000 x 750 px, 40 x 30 m, turned -30.73°, about 2.15 MB before compression: " +
+                "Field-7-orthophoto-area-4cm.zip");
+        });
+
+        test("another CRS while following takes the rectangle's turn there", async () => {
+            const {dialog, c, e} = await openRect();
+            e.crsSelect.value = "custom";
+            e.crsSelect.dispatchEvent(new Event("change"));
+            e.epsgBox.value = "2287";
+            e.epsgBox.dispatchEvent(new Event("input"));
+            await flush();
+            await c.run(ox.DRY_DELAY);
+            await flush();
+            expect(dialog.turn()).toBe(-29.5);
+        });
+
+        test("turned by quarter turns from the rectangle it stays exact; other angles say it is cut from a box", async () => {
+            const {dialog, s, c, e} = await openRect();
+            // Shift+Right six times: whole degrees, the last snapped onto the rectangle's quarter turn
+            for (let i = 0; i < 6; i++) key(e.dial, "ArrowRight", true);
+            expect(dialog.turn()).toBeCloseTo(59.27, 9);
+            await c.run(ox.DRY_DELAY);
+            await flush();
+            expect(lastDry(s).body.turn).toBeCloseTo(59.27, 9);
+            expect(e.turnText.textContent).not.toMatch(/rectangle/);
+            key(e.dial, "ArrowRight");
+            expect(dialog.turn()).toBe(60);
+            await c.run(ox.DRY_DELAY);
+            await flush();
+            expect(e.turnText.textContent).toMatch(/ The rectangle is cut from the box around it: turn by quarter turns from its own -30.73° to keep it exactly its size\.$/);
+            // North Up: sent as 0, not left to the rectangle
+            e.northUp.click();
+            await c.run(ox.DRY_DELAY);
+            await flush();
+            expect(lastDry(s).body.turn).toBe(0);
+            expect(e.turnText.textContent).toMatch(/^North up\. The rectangle is cut/);
+            // Dragged to -31 (whole degrees), within half a degree of its turn: the dial snaps onto it
+            pointer(e.dial, "pointerdown", 36 + 30 * Math.sin(30.9 * Math.PI / 180), 36 - 30 * Math.cos(30.9 * Math.PI / 180));
+            pointer(e.dial, "pointerup", 0, 0);
+            expect(dialog.turn()).toBe(-30.73);
+        });
+
+        test("where it can't be turned the rectangle goes north up with no turn sent, and follows again after", async () => {
+            const {dialog, s, c, e} = await openRect();
+            e.formatSelect.value = "kmz";
+            e.formatSelect.dispatchEvent(new Event("change"));
+            await c.run(ox.DRY_DELAY);
+            await flush();
+            expect(lastDry(s).body).not.toHaveProperty("turn");
+            expect(e.turnText.textContent).toBe("A KMZ can't be turned: export it north up or as GeoTIFF");
+            expect(dialog.turn()).toBe(-30.73);
+            e.formatSelect.value = "png";
+            e.formatSelect.dispatchEvent(new Event("change"));
+            await c.run(ox.DRY_DELAY);
+            await flush();
+            expect(lastDry(s).body).not.toHaveProperty("turn");
+            expect(e.turnText.textContent).toMatch(/Set by the rectangle\.$/);
+        });
+
+        test("an unturned rectangle turned in the dialog says North Up or quarter turns keep it exact", async () => {
+            const {s, c, e} = await openRect(Object.assign({}, RECT, {angle: 0}));
+            expect(e.turnText.textContent).toBe("North up.");
+            type(e.turnBox, "30");
+            await c.run(ox.DRY_DELAY);
+            await flush();
+            expect(lastDry(s).body.turn).toBe(30);
+            expect(e.turnText.textContent).toMatch(/\. The rectangle is cut from the box around it: North Up or quarter turns keep it exactly its size\.$/);
+        });
+
+        test("quarter turns apart: whole quarter turns within a hundredth of a degree", () => {
+            expect(ox.quartersApart(59.27, -30.73)).toBe(true);
+            expect(ox.quartersApart(-120.735, -30.73)).toBe(true);
+            expect(ox.quartersApart(0, -30.73)).toBe(false);
+            expect(ox.quartersApart(180, 0)).toBe(true);
+        });
     });
 
     test("the North Arrow shows for images only, goes in the request and is remembered; the turn is not", async () => {

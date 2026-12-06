@@ -1,6 +1,7 @@
 // Live check of Advanced Map Export's lengths on the 2D map (the live-check skill): a rectangle's lengths on its
 // sides and in the panel, a width typed (the first corner staying), a length clicked on the map picking its box, the
-// rotate handle turning it, the unit system changed, the dialog's ground size for the unturned rectangle; an
+// rotate handle turning it, the unit system changed, the dialog's ground size for the unturned rectangle, and for the
+// turned one the dial following it (at its size, then a quarter turn on, then off its quarter turns); an
 // L-shaped polygon's side typed (it stays square); a circle's radius, diameter and circumference; then a phone width. Turns
 // ortho_export on and the unit system back as they were. Screenshots go to OUTDIR. Only dry runs: nothing exported.
 //   node dev/export-lengths-check.js BASE USER PASSWORD OUTDIR TASK [PROJECT]
@@ -113,6 +114,27 @@ const log = (...a) => console.log(...a);
         await page.click(".tweakui-ex-panel .btn-primary");
         await page.waitForFunction(() => document.querySelector(".tweakui-export-result") && /px,/.test(document.querySelector(".tweakui-export-result").textContent), null, {timeout: 20000});
         log("turned dialog result:", await page.textContent(".tweakui-export-result"), "| rect sent:", JSON.stringify(posts[posts.length - 1].rect));
+        // The dial follows the rectangle: no turn sent, its size exact (500 x 300 px at 5 cm/px)
+        await page.locator(".tweakui-export-value input").first().fill("5");
+        await page.waitForFunction(() => /^500 x 300 px/.test(document.querySelector(".tweakui-export-result").textContent), null, {timeout: 20000})
+            .catch(() => {});
+        log("following:", await page.inputValue(".tweakui-export-turn-box"), "|", await page.textContent(".tweakui-export-turn-text"),
+            "| turn sent:", "turn" in posts[posts.length - 1], "|", await page.textContent(".tweakui-export-result"));
+        await page.waitForFunction(() => { const i = document.querySelector(".tweakui-export-preview img"); return i && !i.hidden && i.complete && i.naturalWidth > 0; },
+            null, {timeout: 20000});
+        await page.locator(".tweakui-export-turn").scrollIntoViewIfNeeded();
+        await shot("3b-turned-dialog");
+        // A quarter turn on (Shift+Right six times): still exact, the sides swapped
+        await page.focus(".tweakui-export-dial");
+        for (let i = 0; i < 6; i++) await page.keyboard.press("Shift+ArrowRight");
+        await page.waitForFunction(() => /^300 x 500 px/.test(document.querySelector(".tweakui-export-result").textContent), null, {timeout: 20000})
+            .catch(() => {});
+        log("quarter on:", await page.inputValue(".tweakui-export-turn-box"), "|", await page.textContent(".tweakui-export-result"));
+        // Off its quarter turns: the box around it, and the sentence says so
+        await page.keyboard.press("ArrowRight");
+        await page.keyboard.press("ArrowRight");
+        await page.waitForTimeout(1500);
+        log("off:", await page.textContent(".tweakui-export-turn-text"), "|", await page.textContent(".tweakui-export-result"));
         await page.click(".tweakui-export .close").catch(() => {});
         await page.waitForTimeout(500);
 
