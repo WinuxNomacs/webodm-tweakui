@@ -70,7 +70,7 @@ const STORE = "tweakui-ortho-export";
         log("north up:", await text(".tweakui-export-turn-text"), "| result:", await text(".tweakui-export-result"));
         log("preview north up px:", await waitPreview(""));
 
-        // The dial dragged: north to its left (up points 90° east of north)
+        // The dial dragged 30° anticlockwise from its top: the card turns 27° (DIAL_GAIN), up 27° east of north
         const dial = await page.locator(".tweakui-export-dial").boundingBox();
         const dx = dial.x + dial.width / 2, dy = dial.y + dial.height / 2;
         let old = await previewSrc();
