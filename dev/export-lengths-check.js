@@ -1,7 +1,7 @@
 // Live check of Advanced Map Export's lengths on the 2D map (the live-check skill): a rectangle's lengths on its
 // sides and in the panel, a width typed (the first corner staying), a length clicked on the map picking its box, the
 // rotate handle turning it, the unit system changed, the dialog's ground size for the unturned rectangle; an
-// L-shaped polygon's side typed (it stays square); a circle's diameter and circumference; then a phone width. Turns
+// L-shaped polygon's side typed (it stays square); a circle's radius, diameter and circumference; then a phone width. Turns
 // ortho_export on and the unit system back as they were. Screenshots go to OUTDIR. Only dry runs: nothing exported.
 //   node dev/export-lengths-check.js BASE USER PASSWORD OUTDIR TASK [PROJECT]
 const path = require("path");
@@ -143,6 +143,9 @@ const log = (...a) => console.log(...a);
         await page.mouse.move(cx + 80, cy, {steps: 5});
         await page.mouse.up();
         await page.waitForTimeout(300);
+        await page.fill("#tweakui-ex-length-radius", "12");
+        await page.waitForTimeout(200);
+        log("circle radius 12:", await fields());
         await page.fill("#tweakui-ex-length-diameter", "20");
         await page.waitForTimeout(200);
         await page.keyboard.press("Enter");

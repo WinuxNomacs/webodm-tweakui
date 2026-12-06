@@ -652,7 +652,7 @@ describe("lengths on the map and in the panel", () => {
         expect(marked).toEqual([false, true, false, true]);
     });
 
-    test("a polygon has a box per side from its first corner; a circle its diameter and circumference", () => {
+    test("a polygon has a box per side from its first corner; a circle its radius, diameter and circumference", () => {
         const {map, c} = panel();
         c.elements.tools.polygon.click();
         const t = [1];
@@ -669,17 +669,22 @@ describe("lengths on the map and in the panel", () => {
         c.elements.tools.circle.click();
         drag(map, [500, 500], [600, 500]);
         const center = {...c.draw.shape().center};
-        const [diameter, circumference] = c.fields();
-        expect(diameter.row.querySelector("label").textContent).toBe("Diameter");
+        const [radius, diameter, circumference] = c.fields();
+        expect(c.fields().map(f => f.row.querySelector("label").textContent)).toEqual(["Radius", "Diameter", "Circumference"]);
         diameter.input.focus();
         type(diameter.input, "50");
         expect(c.draw.shape().radius).toBeCloseTo(25, 9);
+        expect(radius.input.value).toBe("25.00");
         expect(circumference.input.value).toBe((50 * Math.PI).toFixed(2));
+        radius.input.focus();
+        type(radius.input, "12,5");
+        expect(c.draw.shape().radius).toBeCloseTo(12.5, 9);
+        expect(diameter.input.value).toBe("25.00");
         circumference.input.focus();
         type(circumference.input, "100");
         expect(c.draw.shape().radius).toBeCloseTo(100 / (2 * Math.PI), 9);
         expect(c.draw.shape().center).toEqual(center);
-        expect(texts(map)).toEqual([(100 / Math.PI).toFixed(2) + " m", "100.00 m"]);
+        expect(texts(map)).toEqual([(50 / Math.PI).toFixed(2) + " m", (100 / Math.PI).toFixed(2) + " m", "100.00 m"]);
         // No rotate handle for a circle
         expect(rotatorOf(map)).toBeUndefined();
     });

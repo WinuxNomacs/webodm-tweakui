@@ -25,6 +25,9 @@
 - **Diagnostic: Logs View** — dropped by the user (2026-11-09); see "Diagnostic: Logs View (dropped)".
 
 **Done**
+- **Advanced Map Export: the circle's Radius** (asked in chat, 2026-12-06) — branch `circle-radius`: a Radius box
+  and label (on the right half of the line across the circle) beside Diameter and Circumference, linked to them;
+  `ortho_export_map.js`, its test, `docs/map-2d.md`, `dev/export-lengths-check.js`. Live on 4.1.1 and 3.3.2.
 - **Advanced Map Export: ground-area editing** (2026-12-06) — branch `ground-area`: `ortho_export_map.js` (WGS84
   `frame`/`distance`/`destination`, the rectangle as first corner, w, h and angle in its flat frame, `stretch`,
   `withLength`, `turned`, `snapped`, `exactRect`, the length labels, the rotate handle, the panel's boxes);
