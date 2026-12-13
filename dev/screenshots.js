@@ -5,12 +5,25 @@
 // the account's settings back afterwards, also after a failure; a shot that has to add something (theme-published,
 // as a superuser) deletes it again in its cleanup, also after a failure. Each image is a WebP, at most 1280 px wide, in
 // tweakui/public/previews/<name>.webp.
+// The shots are public (the docs, the plugin's zip): nothing in them may tell where the account's data was flown. The
+// 2D map's basemap is drawn without place names (noPlaceNames), and Map Search types a public landmark's coordinates,
+// never the task's. A WebODM whose basemaps are not its defaults needs one without labels chosen by hand first.
 "use strict";
 const path = require("path");
 const fs = require("fs");
 
 const OUT = path.join(__dirname, "..", "tweakui", "public", "previews");
 const WIDTH = 1280, HEIGHT = 800, MAX_WIDTH = 1280;
+// What Map Search's shot types: a public landmark (the Statue of Liberty), so the shot shows where it flew to without
+// showing where the task is
+const LANDMARK = {lat: 40.689247, lon: -74.044502};
+
+// A basemap tile's URL without its place names: WebODM's default basemap, Google Maps Hybrid, is Google's satellite
+// layer with its labels layer on top (lyrs=s,h); the shots ask for the satellite layer alone. Any other URL is
+// returned unchanged.
+function noPlaceNames(url) {
+    return url.replace(/^(https?:\/\/[^/]*\.google\.com\/vt\/lyrs=)s,h(?=&)/, "$1s");
+}
 
 // Every shot: its name (the image's), the settings it turns on (on top of WebODM's theme, the rest as they are;
 // a Dashboard shot turns Task Buttons When Minimized off, which expands every task of the project),
@@ -285,21 +298,17 @@ const SHOTS = [
         },
     },
     {
-        // The search box with the middle of the task's orthophoto typed in degrees, minutes and seconds: the map has
-        // flown there and marks it (coordinates send no request to Nominatim)
+        // The search box with a public landmark's coordinates typed in degrees, minutes and seconds (LANDMARK, never
+        // the task's own place): the map has flown there and marks it (coordinates send no request to Nominatim)
         name: "map-search", settings: {map_search: true},
         async run(s) {
             await s.openMap();
-            const b = await s.page.evaluate(async t => {
-                const res = await fetch(`/api/projects/${t.project}/tasks/${t.id}/orthophoto/metadata`, {credentials: "same-origin"});
-                return (await res.json()).bounds.value;
-            }, s.task);
             const dms = (v, pos, neg) => {
                 const a = Math.abs(v), d = Math.floor(a), m = Math.floor((a - d) * 60), sec = ((a - d) * 3600 - m * 60).toFixed(1);
                 return `${d}°${m}'${sec}"${v < 0 ? neg : pos}`;
             };
             await s.page.click(".tweakui-map-search-button");
-            await s.page.fill(".tweakui-map-search-input", `${dms((b[1] + b[3]) / 2, "N", "S")} ${dms((b[0] + b[2]) / 2, "E", "W")}`);
+            await s.page.fill(".tweakui-map-search-input", `${dms(LANDMARK.lat, "N", "S")} ${dms(LANDMARK.lon, "E", "W")}`);
             await s.page.press(".tweakui-map-search-input", "Enter");
             await s.page.waitForTimeout(3500);
             return "page";
@@ -587,6 +596,7 @@ async function main(names) {
     const base = (process.env.TW_BASE || "http://localhost:8005").replace(/\/$/, "");
     const browser = await chromium.launch({headless: true});
     const context = await browser.newContext({viewport: {width: WIDTH, height: HEIGHT}});
+    await context.route(/\.google\.com\/vt\/lyrs=s,h&/, route => route.continue({url: noPlaceNames(route.request().url())}));
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
@@ -710,6 +720,6 @@ async function findTask(api) {
     throw new Error(wanted ? "No task " + process.env.TW_TASK : "No completed task with an orthophoto and a textured model");
 }
 
-module.exports = {SHOTS, OUT};
+module.exports = {SHOTS, OUT, noPlaceNames};
 
 if (require.main === module) main(process.argv.slice(2)).catch(e => { console.error(e.message || e); process.exit(1); });

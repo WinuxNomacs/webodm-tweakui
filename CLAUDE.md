@@ -104,7 +104,9 @@ The `test`, `live-check` and `release-check` skills in `.claude/skills` have the
 - Jest: `npm test` at the repo root (jsdom). ESLint: `npm run lint -- tweakui dev` (the scripts in `public/` are ES5).
 - Screenshots: `TW_USER=... TW_PASSWORD=... npm run screenshots [-- name ...]` (`dev/screenshots.js`, the 4.1.1 dev
   server, or `TW_BASE`) retakes `tweakui/public/previews/<name>.webp`, the settings' previews and the docs' images.
-  A feature change that changes what a shot shows retakes it; a new feature gets a shot in its list.
+  A feature change that changes what a shot shows retakes it; a new feature gets a shot in its list. Shots are public:
+  none may show where the data was flown (the hybrid basemap's labels are dropped by `noPlaceNames`, Map Search types
+  `LANDMARK`); check a new map shot for street names, addresses and coordinates before committing it.
 - Docs: `npm run docs:build` (fails on a dead link); `npm run docs:dev` serves them with live reload.
 - Selector check: `TW_USER=... TW_PASSWORD=... npm run selector-check` (`dev/selector-check.js`, `TW_BASE` as for
   screenshots) reports each script's `SELECTORS` missing from WebODM's pages, and a Leaflet other than `map_tiles.js`'s
