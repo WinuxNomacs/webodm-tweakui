@@ -46,6 +46,9 @@ be restarted for changes to Python code and templates.
 The features' screenshots in `tweakui/public/previews/` are both the settings page's previews and this site's
 images. `TW_USER=... TW_PASSWORD=... npm run screenshots [-- name ...]` (`dev/screenshots.js`) retakes them from
 a running WebODM with a user's own data, which it only reads; it puts the user's TweakUI settings back afterwards.
+The shots are public, so none may show where that data was flown: the 2D map's basemap (WebODM's default, Google
+Maps Hybrid) is drawn without its street names, and Map Search's shot types a public landmark's coordinates. On a
+WebODM with other basemaps, choose one without labels first.
 
 ## This site
 
